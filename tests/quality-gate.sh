@@ -6,6 +6,8 @@ GATE="$ROOT/scripts/quality-gate"
 FIXTURE="$ROOT/tests/fixtures/quality-service"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+VALIDATOR=/tmp/omp-tools/check-jsonschema-bin/check-jsonschema
+[[ -x $VALIDATOR ]] || { printf '%s\n' 'FAIL: missing pinned validator' >&2; exit 1; }
 
 fail() {
   printf 'FAIL: %s\n' "$*" >&2
@@ -51,7 +53,9 @@ case ${1-} in
       printf 'cargo-llvm-cov 0.9.2\n'
     else
       mkdir -p target/llvm-cov
-      if [[ ${COVERAGE_NESTED_MAX-} == 1 ]]; then
+      if [[ ${COVERAGE_OVER_MAX-} == 1 ]]; then
+        printf '%s\n' '{"data":[{"totals":{"lines":{"percent":101.0}}}]}' > target/llvm-cov/coverage.json
+      elif [[ ${COVERAGE_NESTED_MAX-} == 1 ]]; then
         printf '%s\n' '{"data":[{"totals":{"lines":{"percent":79.0}},"files":[{"lines":{"percent":100.0}}]}]}' > target/llvm-cov/coverage.json
       else
         printf '%s\n' '{"data":[{"totals":{"lines":{"percent":81.0}}}]}' > target/llvm-cov/coverage.json
@@ -138,15 +142,8 @@ if [[ ${1-} == --version ]]; then
 fi
 exec /usr/bin/jq "$@"
 EOF
-  cat > "$directory/check-jsonschema" <<'EOF'
-#!/usr/bin/env bash
-if [[ ${1-} == --version ]]; then
-  printf 'check-jsonschema, version 0.36.0\n'
-  exit 0
-fi
-[[ ${VALIDATOR_REJECT-} != 1 ]]
-EOF
-  chmod +x "$directory/cargo" "$directory/rustc" "$directory/trivy" "$directory/jq" "$directory/check-jsonschema"
+  ln -s "$VALIDATOR" "$directory/check-jsonschema"
+  chmod +x "$directory/cargo" "$directory/rustc" "$directory/trivy" "$directory/jq"
 }
 
 run_gate() {
@@ -174,6 +171,8 @@ revision=$(git -C "$service" rev-parse HEAD)
   ([.checks[] | .report] | all(type == "string" and length > 0)) and
   .security.filesystem.findings.Results[0].Vulnerabilities[1].Severity == "MEDIUM"
 ' "$evidence" >/dev/null || fail 'successful evidence is incomplete'
+"$VALIDATOR" --schemafile "$ROOT/schemas/quality-evidence.schema.json" "$evidence" >/dev/null ||
+  fail 'successful evidence did not satisfy the real schema'
 
 missing_evidence="$TMP/missing-checkout.json"
 expect_failure run_gate "$tools" "$TMP/no-such-service" "$missing_evidence"
@@ -255,6 +254,13 @@ evidence="$TMP/symlinked-artifact.json"
 expect_failure run_gate "$tools" "$service" "$evidence"
 assert_failure_evidence "$evidence"
 
+service=$(setup_service report-alias)
+printf '%s\n' '#!/usr/bin/env bash' 'mkdir -p target/quality' 'printf "%s\n" "{\"status\":\"passed\",\"summary\":\"fixture\",\"artifacts\":[\"target/quality/./contracts.json\"]}" > target/quality/contracts.json' > "$service/scripts/quality-contracts"
+chmod +x "$service/scripts/quality-contracts"
+evidence="$TMP/report-alias.json"
+expect_failure run_gate "$tools" "$service" "$evidence"
+assert_failure_evidence "$evidence"
+
 service=$(setup_service status-only-report)
 printf '%s\n' '#!/usr/bin/env bash' 'mkdir -p target/quality' 'printf "%s\n" "{\"status\":\"passed\"}" > target/quality/contracts.json' > "$service/scripts/quality-contracts"
 chmod +x "$service/scripts/quality-contracts"
@@ -277,9 +283,9 @@ evidence="$TMP/missing-validator.json"
 expect_failure run_gate "$missing_validator" "$service" "$evidence"
 assert_failure_evidence "$evidence"
 
-service=$(setup_service rejected-evidence)
-evidence="$TMP/rejected-evidence.json"
-expect_failure run_gate "$tools" "$service" "$evidence" VALIDATOR_REJECT=1
+service=$(setup_service invalid-schema-evidence)
+evidence="$TMP/invalid-schema-evidence.json"
+expect_failure run_gate "$tools" "$service" "$evidence" COVERAGE_OVER_MAX=1
 assert_failure_evidence "$evidence"
 
 printf 'quality-gate tests passed\n'

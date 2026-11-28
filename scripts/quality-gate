@@ -69,7 +69,7 @@ run_check() {
 }
 
 require_report() {
-  local name=$1 report=$2 artifact service_root artifact_path
+  local name=$1 report=$2 artifact service_root report_path artifact_path
   [[ -f $report ]] || fail "missing-report:$name"
   jq -e '
     type == "object" and .status == "passed" and
@@ -78,10 +78,11 @@ require_report() {
     all(.artifacts[]; type == "string" and length > 0)
   ' "$report" >/dev/null 2>&1 || fail "invalid-report:$name"
   service_root=$(realpath -e "$SERVICE") || fail "invalid-report-artifact:$name"
+  report_path=$(realpath -e "$report") || fail "invalid-report-artifact:$name"
   while IFS= read -r artifact; do
     artifact_path=$(realpath -e "$SERVICE/$artifact") || fail "invalid-report-artifact:$name"
-    [[ $artifact != /* && $artifact != *..* && $artifact != "target/quality/$name.json" &&
-      -f $artifact_path && $artifact_path == "$service_root/"* ]] ||
+    [[ $artifact != /* && $artifact != *..* && -f $artifact_path &&
+      $artifact_path == "$service_root/"* && $artifact_path != "$report_path" ]] ||
       fail "invalid-report-artifact:$name"
   done < <(jq -r '.artifacts[]' "$report")
 }
