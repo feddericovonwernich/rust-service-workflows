@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+SCHEMA="$SCRIPT_DIR/../schemas/quality-evidence.schema.json"
+SERVICE=${1-}
+OUTPUT=${2-}
+REVISION=null
+LOCKFILE_SHA256=null
+TOOLCHAIN=null
+
+usage() {
+  printf 'usage: %s <service-checkout> <evidence-output-path>\n' "${0##*/}" >&2
+}
+
+write_failure() {
+  local reason=$1 temporary
+  [[ -n $OUTPUT ]] || return
+  mkdir -p "$(dirname "$OUTPUT")" 2>/dev/null || return
+  temporary="$OUTPUT.tmp.$$"
+  if command -v jq >/dev/null 2>&1; then
+    jq -n --arg reason "$reason" --arg revision "$REVISION" \
+      --arg lockfile_sha256 "$LOCKFILE_SHA256" --arg toolchain "$TOOLCHAIN" \
+      '{schema_version: 1, success: false, failure: $reason, source: {revision: (if $revision == "null" then null else $revision end), lockfile_sha256: (if $lockfile_sha256 == "null" then null else $lockfile_sha256 end), toolchain: (if $toolchain == "null" then null else $toolchain end)}, checks: {}, security: {}}' \
+      > "$temporary" 2>/dev/null && mv "$temporary" "$OUTPUT" && return
+  fi
+  printf '%s\n' '{"schema_version":1,"success":false,"failure":"gate-initialization-failed","source":{"revision":null,"lockfile_sha256":null,"toolchain":null},"checks":{},"security":{}}' > "$temporary" 2>/dev/null && mv "$temporary" "$OUTPUT"
+}
+
+fail() {
+  write_failure "$1"
+  printf 'quality gate failed: %s\n' "$1" >&2
+  exit 1
+}
+
+require_command() {
+  command -v "$1" >/dev/null 2>&1 || fail "missing-tool:$1"
+}
+
+require_version() {
+  local name=$1 expected=$2 actual
+  shift 2
+  actual=$("$@" 2>/dev/null) || fail "tool-version:$name"
+  [[ $actual == *"$expected"* ]] || fail "tool-version:$name"
+}
+
+run_check() {
+  local name=$1
+  shift
+  (cd "$SERVICE" && "$@") >/dev/null 2>&1 || fail "check-failed:$name"
+}
+
+require_report() {
+  local name=$1 report=$2
+  [[ -f $report ]] || fail "missing-report:$name"
+  jq -e 'type == "object" and .status == "passed"' "$report" >/dev/null 2>&1 || fail "invalid-report:$name"
+}
+
+validate_exceptions() {
+  local exceptions=$SERVICE/.quality-exceptions.json expiry today
+  [[ -e $exceptions ]] || return
+  jq -e '
+    type == "array" and
+    all(.[];
+      type == "object" and
+      (.package_or_component | type == "string" and length > 0) and
+      (.license_or_advisory_id | type == "string" and length > 0) and
+      (.reason | type == "string" and length > 0) and
+      (.approving_owner | type == "string" and length > 0) and
+      (.compensating_controls | type == "string" and length > 0) and
+      (.expiry | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$"))
+    )
+  ' "$exceptions" >/dev/null 2>&1 || fail 'invalid-exceptions'
+
+  today=$(date -u +%F) || fail 'clock-unavailable'
+  while IFS= read -r expiry; do
+    [[ $(date -u -d "$expiry" +%F 2>/dev/null) == "$expiry" ]] || fail 'expired-exception'
+    [[ $expiry < $today ]] && fail 'expired-exception'
+  done < <(jq -r '.[].expiry' "$exceptions")
+}
+
+mutation_score() {
+  jq -er '
+    if (.mutation_score? | type) == "number" then .mutation_score
+    elif (.mutation_score_percent? | type) == "number" then .mutation_score_percent
+    elif type == "array" then
+      [.[].summary? | select(. != "Unviable")] as $outcomes |
+      if ($outcomes | length) == 0 then empty
+      else (([$outcomes[] | select(. == "Caught")] | length) * 100 / ($outcomes | length))
+      end
+    elif (.outcomes? | type) == "array" then
+      [.outcomes[].summary? | select(. != "Unviable")] as $outcomes |
+      if ($outcomes | length) == 0 then empty
+      else (([$outcomes[] | select(. == "Caught")] | length) * 100 / ($outcomes | length))
+      end
+    else empty end
+  ' "$1" 2>/dev/null
+}
+
+validate_evidence() {
+  jq -e '
+    .["$schema"] == "https://json-schema.org/draft/2020-12/schema" and
+    .properties.schema_version.const == 1 and
+    .properties.success.type == "boolean" and
+    .properties.source.type == "object" and
+    .properties.checks.type == "object" and
+    .properties.security.type == "object"
+  ' "$SCHEMA" >/dev/null 2>&1 || return 1
+  jq -e --slurpfile schema "$SCHEMA" '
+    ($schema[0].allOf[0].then.properties.checks.required) as $required |
+    (.checks | keys) as $check_names |
+    .schema_version == 1 and .success == true and
+    (($required - $check_names) | length == 0) and
+    (.source.revision | test("^[0-9a-f]{40,64}$")) and
+    (.source.lockfile_sha256 | test("^[0-9a-f]{64}$")) and
+    (.source.toolchain | type == "string" and length > 0) and
+    ([.checks[] | .status] | all(. == "passed")) and
+    (.checks.coverage.line_percent > 80) and
+    (.checks.mutation.score >= 80) and
+    (.security.filesystem.status == "passed") and
+    (.security.filesystem.findings | type == "object") and
+    ((has("image") | not) or ((.image.digest | test("^sha256:[0-9a-f]{64}$")) and (.image.sbom_reference | type == "string" and length > 0)))
+  ' "$OUTPUT" >/dev/null 2>&1
+}
+
+[[ $# -eq 2 ]] || { usage; exit 2; }
+mkdir -p "$(dirname "$OUTPUT")" 2>/dev/null || { printf 'quality gate failed: evidence-output\n' >&2; exit 1; }
+[[ -d $SERVICE && -f $SERVICE/Cargo.toml && -f $SERVICE/Cargo.lock ]] || fail 'invalid-checkout'
+
+require_command jq
+require_version jq 'jq-1.8.2' jq --version
+require_command git
+REVISION=$(git -C "$SERVICE" rev-parse HEAD 2>/dev/null) || fail 'source-revision'
+[[ $REVISION =~ ^[0-9a-f]{40,64}$ ]] || fail 'source-revision'
+read -r LOCKFILE_SHA256 _ < <(sha256sum "$SERVICE/Cargo.lock") || fail 'lockfile-identity'
+require_command cargo
+require_command rustc
+require_command trivy
+require_version cargo 'cargo 1.100.0' cargo +1.100.0 --version
+TOOLCHAIN=$(rustc +1.100.0 --version 2>/dev/null) || fail 'tool-version:rustc'
+[[ $TOOLCHAIN == *'rustc 1.100.0'* ]] || fail 'tool-version:rustc'
+require_version cargo-llvm-cov 'cargo-llvm-cov 0.9.2' cargo +1.100.0 llvm-cov --version
+require_version cargo-mutants 'cargo-mutants 27.1.0' cargo +1.100.0 mutants --version
+require_version cargo-deny 'cargo-deny 0.22.2' cargo +1.100.0 deny --version
+require_version trivy '0.76.2' trivy --version
+[[ -f $SCHEMA ]] || fail 'missing-evidence-schema'
+
+validate_exceptions
+run_check format cargo +1.100.0 fmt --all -- --check
+run_check cargo_check cargo +1.100.0 check --locked
+run_check build cargo +1.100.0 build --locked --release
+run_check clippy cargo +1.100.0 clippy --all-targets --locked -- -D warnings
+run_check unit_tests cargo +1.100.0 test --locked
+for check in integration contracts architecture; do
+  command_path="$SERVICE/scripts/quality-$check"
+  [[ -x $command_path ]] || fail "missing-command:$check"
+  run_check "$check" "scripts/quality-$check"
+  require_report "$check" "$SERVICE/target/quality/$check.json"
+done
+run_check coverage cargo +1.100.0 llvm-cov --workspace --all-features --locked --json --output-path target/llvm-cov/coverage.json
+coverage_report="$SERVICE/target/llvm-cov/coverage.json"
+[[ -f $coverage_report ]] || fail 'missing-report:coverage'
+coverage=$(jq -er '[.. | objects | .lines? | objects | .percent? | numbers] | max // empty' "$coverage_report" 2>/dev/null) || fail 'invalid-report:coverage'
+jq -en --argjson coverage "$coverage" '$coverage > 80' >/dev/null || fail 'coverage-threshold'
+run_check mutation cargo +1.100.0 mutants --workspace --all-features --output target/cargo-mutants
+mutation_report="$SERVICE/target/cargo-mutants/outcomes.json"
+[[ -f $mutation_report ]] || fail 'missing-report:mutation'
+mutation=$(mutation_score "$mutation_report") || fail 'invalid-report:mutation'
+jq -en --argjson mutation "$mutation" '$mutation >= 80' >/dev/null || fail 'mutation-threshold'
+run_check dependency_policy cargo +1.100.0 deny check bans licenses sources
+run_check filesystem_scan trivy fs --scanners vuln --format json --output target/trivy-fs.json .
+trivy_report="$SERVICE/target/trivy-fs.json"
+jq -e 'type == "object" and (.Results | type == "array")' "$trivy_report" >/dev/null 2>&1 || fail 'invalid-report:filesystem-scan'
+jq -e 'all(.Results[]?.Vulnerabilities[]?; .Severity != "HIGH" and .Severity != "CRITICAL")' "$trivy_report" >/dev/null 2>&1 || fail 'vulnerability-threshold'
+
+jq -n \
+  --arg revision "$REVISION" \
+  --arg lockfile_sha256 "$LOCKFILE_SHA256" \
+  --arg toolchain "$TOOLCHAIN" \
+  --argjson coverage "$coverage" \
+  --argjson mutation "$mutation" \
+  --slurpfile integration "$SERVICE/target/quality/integration.json" \
+  --slurpfile contracts "$SERVICE/target/quality/contracts.json" \
+  --slurpfile architecture "$SERVICE/target/quality/architecture.json" \
+  --slurpfile findings "$trivy_report" \
+  '{
+    schema_version: 1,
+    success: true,
+    source: {revision: $revision, lockfile_sha256: $lockfile_sha256, toolchain: $toolchain},
+    checks: {
+      format: {status: "passed"},
+      cargo_check: {status: "passed"},
+      build: {status: "passed"},
+      clippy: {status: "passed"},
+      unit_tests: {status: "passed"},
+      integration: {status: "passed", report: "target/quality/integration.json"},
+      contracts: {status: "passed", report: "target/quality/contracts.json"},
+      architecture: {status: "passed", report: "target/quality/architecture.json"},
+      coverage: {status: "passed", report: "target/llvm-cov/coverage.json", line_percent: $coverage},
+      mutation: {status: "passed", report: "target/cargo-mutants/outcomes.json", score: $mutation},
+      dependency_policy: {status: "passed"}
+    },
+    security: {filesystem: {status: "passed", report: "target/trivy-fs.json", findings: $findings[0]}}
+  }' > "$OUTPUT.tmp.$$" || fail 'evidence-write'
+mv "$OUTPUT.tmp.$$" "$OUTPUT" || fail 'evidence-write'
+validate_evidence || fail 'invalid-evidence'
+printf 'quality gate passed\n'
