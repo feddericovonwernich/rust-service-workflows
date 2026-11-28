@@ -54,12 +54,13 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Install pinned JSON Schema validator
+      - name: Install pinned JSON Schema and YAML validators
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m pip install --disable-pip-version-check check-jsonschema==0.36.0
+          python3 -m pip install --disable-pip-version-check check-jsonschema==0.36.0 PyYAML==6.0.2
           check-jsonschema --version | grep -F '0.36.0'
+          python3 -c 'import yaml; print(yaml.__version__)' | grep -Fx '6.0.2'
           mkdir -p /tmp/omp-tools/check-jsonschema-bin
           ln -sf "$(command -v check-jsonschema)" /tmp/omp-tools/check-jsonschema-bin/check-jsonschema
       - name: Run fixture shell tests

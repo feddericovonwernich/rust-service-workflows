@@ -77,6 +77,7 @@
 - Create: `scripts/image-tags`
 - Create: `tests/image-tags.sh`
 - Modify: `README.md`
+- Modify: `docs/QUALITY-POLICY.md`
 - Create: `scripts/check-exception-review`
 - Create: `tests/check-exception-review.sh`
 
@@ -88,7 +89,7 @@
 - [ ] Run `bash tests/image-tags.sh` and `bash tests/check-exception-review.sh`; confirm the behavior tests fail before implementation.
 - [ ] Implement the tag function exactly as the global constraints specify and run its tests.
 - [ ] Add central self-CI that runs Bash syntax checks, ShellCheck, all fixture test scripts, JSON Schema validation, actionlint, and workflow/security static analysis.
-- [ ] Add reusable `quality.yml` using `workflow_call`; check out the caller source and fetch the quality gate from this public repository's `main` on each run. On PR events, invoke `scripts/check-exception-review` with read-only GitHub API access only when `.quality-exceptions.json` changed; require the repository owner's APPROVED review on the current PR head and match each record's `approving_owner`; fail closed on API errors. Ordinary code changes require no reviewer.
+- [ ] Add reusable `quality.yml` using `workflow_call`; check out caller service source and the full central repository at `main` into a separate path so the gate's script, JSON Schema, and central deny policy are available together; invoke `scripts/quality-gate` with the caller checkout and evidence path. On PR events, invoke `scripts/check-exception-review` with read-only GitHub API access only when `.quality-exceptions.json` changed; require the repository owner's APPROVED review on the current PR head and match each record's `approving_owner`; fail closed on API errors. Ordinary code changes require no reviewer.
 - [ ] Pin every action by full commit SHA; ensure caller PR jobs have only `contents: read` and `pull-requests: read`, cannot publish images, and receive no `packages: write`.
 - [ ] Run all central self-CI commands locally and verify workflow YAML with actionlint.
 
@@ -98,19 +99,20 @@
 
 **Files:**
 - Create: `.github/workflows/publish-image.yml`
+- Create: `tests/publish-image.sh`
 - Modify: `docs/QUALITY-POLICY.md`
 - Modify: `README.md`
 
 **Interfaces:**
 - Consumes: `quality.yml` and `scripts/image-tags` from Task 3.
-- Produces: reusable `workflow_call` publisher; `workflow_dispatch` accepts a selected ref; only the final package-write job receives `packages: write`.
+- Produces: reusable `workflow_call` publisher that derives event/ref/SHA exclusively from the caller's GitHub context, with no caller-controlled source-identity inputs; rejects unsupported events/refs before quality or publishing. Only the final package-write job receives `packages: write`.
 
-- [ ] Build the caller's OCI image after quality passes, smoke-test it, scan for HIGH/CRITICAL findings, and generate an SBOM.
-- [ ] Transfer image archive plus SHA-256/digest from the build job to a separate publish job; the publish job verifies the transfer before loading/pushing.
-- [ ] Restrict publish tags to the output of `scripts/image-tags`; main event is the only path that can set `main`.
-- [ ] Configure the workflow to rerun quality before any build/publish; PRs must not call this workflow.
-- [ ] Grant `packages: write` only to the final publishing job; all other jobs use minimum read permissions.
-- [ ] Run actionlint and the central workflow behavior tests; inspect rendered job permissions and tags in a fixture run.
+- [x] Build the caller's OCI image after quality passes, smoke-test it, scan for HIGH/CRITICAL findings, and generate an SBOM.
+- [x] Transfer image archive plus SHA-256 and expected loaded-image ID from the build job; the publish job verifies both before push, then queries the GHCR manifest digest and records it in evidence.
+- [x] Restrict publish tags to the output of `scripts/image-tags`; main event is the only path that can set `main`.
+- [x] Configure the central workflow to rerun quality before any build/publish; accept only push to `main` or `workflow_dispatch` on a branch. Template callers trigger it on main pushes or `workflow_dispatch`; PRs must not call the publisher.
+- [x] Grant `packages: write` only to the final publishing job; all other jobs use minimum read permissions.
+- [x] Run actionlint and behavior tests; assert PR/ref mismatches fail before quality, exact tags come from `scripts/image-tags`, only publish has package-write, and the digest comes from a validated GHCR manifest query.
 
 ---
 
@@ -128,6 +130,5 @@
 - [ ] Configure `main` to require PRs and the central CI status checks, with no approval requirement, no direct push, and no force push.
 - [ ] Verify the actual GitHub ruleset settings; document that self-checks remain mutable alongside workflows and that this residual risk was accepted.
 - [ ] Run the quality workflow against a minimal Rust fixture and inspect the evidence artifact.
-- [ ] Exercise a selected-branch dispatch on a disposable branch; confirm it publishes only branch-specific and SHA tags and does not move `main`.
-- [ ] Confirm the final publish job alone has package-write permission and the image digest matches the verified artifact.
+- [ ] Use fixture evidence to verify branch dispatch emits only branch-specific and SHA tags, the publish job alone has package-write permission, and the image digest matches the GHCR manifest query; do not perform a live GHCR publication in this central-repository task.
 - [ ] Update this plan's checkboxes and `docs/QUALITY-POLICY.md` with verified results; do not claim an end-to-end workflow run without observed GitHub output.

@@ -8,6 +8,7 @@ permissions:
 
 jobs:
   validate:
+    name: Validate caller context
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -31,12 +32,13 @@ jobs:
 
   quality:
     needs: validate
-    uses: ./.github/workflows/quality.yml
+    uses: ./.github/workflows/quality.yml # zizmor: ignore[self-repository] run the quality workflow from the caller revision
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: read # Needed to inspect exception-review approvals in the reusable quality workflow.
 
   build:
+    name: Build and scan service image
     needs: [validate, quality]
     runs-on: ubuntu-latest
     permissions:
@@ -132,11 +134,12 @@ jobs:
           if-no-files-found: error
 
   publish:
+    name: Publish verified image
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write
+      packages: write # Needed only to push the verified image to GHCR.
     steps:
       - name: Download verified image transfer
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333

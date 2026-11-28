@@ -26,7 +26,7 @@ The baseline Rust commands are `cargo +1.100.0 fmt --all -- --check`, `cargo +1.
 
 ## Service check-report contract
 
-Each service-specific command remains required because it owns the service's Testcontainers, schema-compatibility, and architecture tooling:
+Each service-specific command is required. `quality-integration` validates that the successful central `cargo test --locked` output includes non-empty passing Testcontainers targets without rerunning tests; `quality-contracts` runs the service's schema-compatibility tools; `quality-architecture` runs the service's architecture analyzer.
 
 - `scripts/quality-integration` writes `target/quality/integration.json`.
 - `scripts/quality-contracts` writes `target/quality/contracts.json`.
