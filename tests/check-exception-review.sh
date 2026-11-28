@@ -76,6 +76,17 @@ write_response reviews '[{"state":"APPROVED","commit_id":"0123456789abcdef012345
 : > "$TMP/calls"
 expect_failure
 
+write_response reviews '[{"state":"APPROVED","commit_id":"0123456789abcdef0123456789abcdef01234567","user":{"login":"owner"}},{"state":"CHANGES_REQUESTED","commit_id":"0123456789abcdef0123456789abcdef01234567","user":{"login":"owner"}}]'
+: > "$TMP/calls"
+expect_failure
+
+write_response reviews '[{"state":"APPROVED","commit_id":"0123456789abcdef0123456789abcdef01234567","user":{"login":"owner"}}]'
+write_exceptions '[{"approving_owner":"different-owner"}]'
+: > "$TMP/calls"
+expect_failure
+
+write_exceptions '[{"approving_owner":"owner"}]'
+
 write_response reviews '[{"state":"APPROVED","commit_id":"0123456789abcdef0123456789abcdef01234567","user":{"login":"owner"}}]'
 : > "$TMP/calls"
 run_checker

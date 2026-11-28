@@ -35,10 +35,9 @@ head=$(printf '%s\n' "$head_json" | jq -er '.head.sha | strings | select(test("^
 reviews=$(gh api --paginate "repos/$repository/pulls/$pr_number/reviews" 2>/dev/null) || fail reviews-api
 printf '%s\n' "$reviews" | jq -s -e --arg owner "$owner" --arg head "$head" '
   all(.[]; type == "array") and
-  any(.[][];
-    type == "object" and .state == "APPROVED" and .commit_id == $head and
-    (.user.login | strings) == $owner
-  )
+  ([.[][] | select(
+    type == "object" and .commit_id == $head and (.user.login | strings) == $owner
+  )] | last | .state == "APPROVED")
 ' >/dev/null 2>&1 || fail owner-approval
 jq -e --arg owner "$owner" '
   type == "array" and
