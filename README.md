@@ -22,7 +22,7 @@ jobs:
     uses: feddericovonwernich/rust-service-workflows/.github/workflows/quality.yml@main
 ```
 
-Call the publisher only from `push` on `main` or `workflow_dispatch`; pass both the caller event and selected ref. The final publisher job needs package write access:
+Call the publisher only from `push` on `main` or `workflow_dispatch`. It derives the caller event, ref, and SHA from GitHub context; the final publisher job needs package write access:
 
 ```yaml
 jobs:
@@ -31,9 +31,6 @@ jobs:
       contents: read
       packages: write
     uses: feddericovonwernich/rust-service-workflows/.github/workflows/publish-image.yml@main
-    with:
-      source_event: ${{ github.event_name }}
-      source_ref: ${{ github.ref }}
 ```
 
 ## Status
