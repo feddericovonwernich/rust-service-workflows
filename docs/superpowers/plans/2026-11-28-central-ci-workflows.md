@@ -77,17 +77,19 @@
 - Create: `scripts/image-tags`
 - Create: `tests/image-tags.sh`
 - Modify: `README.md`
+- Create: `scripts/check-exception-review`
+- Create: `tests/check-exception-review.sh`
 
 **Interfaces:**
 - Consumes: gate command/evidence schema from Task 2.
-- Produces: `scripts/image-tags <event> <ref> <full-sha>` with deterministic tag output; reusable quality workflow with read-only permissions and no GHCR write permission.
+- Produces: deterministic `scripts/image-tags <event> <ref> <full-sha>`; reusable quality workflow with read-only `contents`/`pull-requests` access, no GHCR write, and PR-only maintainer approval enforcement for exception-file changes.
 
-- [ ] Write image-tag tests for `main`, punctuation/Unicode branch names, slug truncation, and branch dispatch; assert no branch case returns the `main` alias.
-- [ ] Run `bash tests/image-tags.sh`; confirm tests fail before implementation.
+- [ ] Write image-tag tests for `main`, punctuation/Unicode branch names, slug truncation, and branch dispatch; assert no branch case returns the `main` alias. Write exception-review tests for no changed file, no approval, stale-head approval, non-owner approval, and valid owner approval on the latest PR head.
+- [ ] Run `bash tests/image-tags.sh` and `bash tests/check-exception-review.sh`; confirm the behavior tests fail before implementation.
 - [ ] Implement the tag function exactly as the global constraints specify and run its tests.
-- [ ] Add central self-CI that runs Bash syntax checks, ShellCheck, both fixture test scripts, JSON Schema validation, actionlint, and workflow/security static analysis.
-- [ ] Add reusable `quality.yml` using `workflow_call`; check out the caller source and fetch the quality gate from this public repository's `main` on each run. Use minimal `contents: read` permissions and pass evidence as an artifact.
-- [ ] Pin every action by full commit SHA; ensure caller PR jobs cannot publish images or receive `packages: write`.
+- [ ] Add central self-CI that runs Bash syntax checks, ShellCheck, all fixture test scripts, JSON Schema validation, actionlint, and workflow/security static analysis.
+- [ ] Add reusable `quality.yml` using `workflow_call`; check out the caller source and fetch the quality gate from this public repository's `main` on each run. On PR events, invoke `scripts/check-exception-review` with read-only GitHub API access only when `.quality-exceptions.json` changed; require the repository owner's APPROVED review on the current PR head and match each record's `approving_owner`; fail closed on API errors. Ordinary code changes require no reviewer.
+- [ ] Pin every action by full commit SHA; ensure caller PR jobs have only `contents: read` and `pull-requests: read`, cannot publish images, and receive no `packages: write`.
 - [ ] Run all central self-CI commands locally and verify workflow YAML with actionlint.
 
 ---

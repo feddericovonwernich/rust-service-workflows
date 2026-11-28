@@ -53,7 +53,7 @@ Workflow YAML must use these full commit SHAs, never a tag or branch. The parent
 
 ## Exception evidence
 
-An exception is one JSON object in the service repository's `.quality-exceptions.json` array. Every record must contain these non-empty fields: `package_or_component`, `license_or_advisory_id`, `reason`, `approving_owner`, `compensating_controls`, and `expiry` (an ISO 8601 `YYYY-MM-DD` date). Use `not applicable` for `compensating_controls` only when there is no relevant control. The record must identify exactly one affected package/component and one license or advisory identifier. The gate rejects a missing, malformed, unapproved, or expired record and records the exception alongside, rather than instead of, the finding; exceptions never silently suppress findings.
+An exception is one JSON object in the service repository's `.quality-exceptions.json` array. Every record must contain non-empty `package_or_component`, `license_or_advisory_id`, `reason`, `approving_owner`, `compensating_controls`, and `expiry` fields; `expiry` is an ISO 8601 `YYYY-MM-DD` date. Use `not applicable` for `compensating_controls` only when no relevant control exists. The central PR workflow requires an APPROVED review of the current PR head by the repository owner whenever `.quality-exceptions.json` changes, and each record's `approving_owner` must match that reviewer. Ordinary code PRs require no human approval. The local pre-commit validates schema and expiry but cannot verify GitHub review state. Exceptions remain alongside findings rather than silently suppressing them.
 
 ## License policy
 
@@ -69,7 +69,7 @@ Configure the external GitHub `main` ruleset to require exactly these stable che
 
 ## Workflow permissions and publication
 
-- Pull-request workflows run quality only and have no package-write permission.
+- Pull-request quality uses `contents: read` and `pull-requests: read` to verify exception approvals; it never has package-write permission. Service `main` must require PRs and the central quality check, with direct/force pushes disabled; no human approval is required for ordinary code changes.
 - Only the final image publication job receives `packages: write`.
 - Main image tags: `main`, `sha-<full-sha>`.
 - Selected-branch dispatch tags: `branch-<slug>-<full-sha>`, `sha-<full-sha>`; never publish `main` from a branch dispatch.
