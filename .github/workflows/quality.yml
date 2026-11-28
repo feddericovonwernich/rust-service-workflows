@@ -1,0 +1,100 @@
+name: quality
+
+on:
+  workflow_call:
+
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  # The gate reads caller and central repository content.
+  contents: read
+  # `pull-requests: read` lets exception review inspect caller pull requests.
+  pull-requests: read # Needed to inspect exception-review approvals.
+
+jobs:
+  quality:
+    name: quality
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out caller service
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: service
+          persist-credentials: false
+      - name: Check out central quality gate
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: feddericovonwernich/rust-service-workflows
+          ref: main
+          path: central
+          persist-credentials: false
+      - name: Install pinned quality tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --output jq \
+            https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64
+          curl --fail --location --retry 3 --output jq.sha256sum \
+            https://github.com/jqlang/jq/releases/download/jq-1.8.2/sha256sum.txt
+          grep '  jq-linux-amd64$' jq.sha256sum | sha256sum --check --status
+          install -m 0755 jq "$RUNNER_TEMP/jq"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/jq" --version | grep -Fx 'jq-1.8.2'
+          python3 -m pip install --disable-pip-version-check check-jsonschema==0.36.0
+          check-jsonschema --version | grep -F '0.36.0'
+          rustup toolchain install 1.100.0 --profile minimal --component clippy --component rustfmt --component llvm-tools-preview
+          cargo +1.100.0 --version | grep -F 'cargo 1.100.0'
+          cargo install --locked --root "$RUNNER_TEMP/cargo-tools" cargo-llvm-cov@0.9.2
+          cargo install --locked --root "$RUNNER_TEMP/cargo-tools" cargo-mutants@27.1.0
+          cargo install --locked --root "$RUNNER_TEMP/cargo-tools" cargo-deny@0.22.2
+          echo "$RUNNER_TEMP/cargo-tools/bin" >> "$GITHUB_PATH"
+          PATH="$RUNNER_TEMP/cargo-tools/bin:$PATH" cargo +1.100.0 llvm-cov --version | grep -F 'cargo-llvm-cov 0.9.2'
+          PATH="$RUNNER_TEMP/cargo-tools/bin:$PATH" cargo +1.100.0 mutants --version | grep -F 'cargo-mutants 27.1.0'
+          PATH="$RUNNER_TEMP/cargo-tools/bin:$PATH" cargo +1.100.0 deny --version | grep -F 'cargo-deny 0.22.2'
+          curl --fail --location --retry 3 --output trivy.tar.gz \
+            https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz
+          curl --fail --location --retry 3 --output trivy.sha256sum \
+            https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_checksums.txt
+          grep '  trivy_0.76.2_Linux-64bit.tar.gz$' trivy.sha256sum | sha256sum --check --status
+          tar -xzf trivy.tar.gz trivy
+          install -m 0755 trivy "$RUNNER_TEMP/trivy"
+          "$RUNNER_TEMP/trivy" --version | grep -F '0.76.2'
+      - name: Detect changed quality exceptions
+        id: exceptions
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" --jq '.[].filename') || {
+            printf '%s\n' 'cannot determine changed pull-request files' >&2
+            exit 1
+          }
+          if grep -Fxq '.quality-exceptions.json' <<<"$files"; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify exception approval
+        if: ${{ steps.exceptions.outputs.changed == 'true' }}
+        working-directory: central
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: scripts/check-exception-review "$GITHUB_REPOSITORY" "$PR_NUMBER" "$GITHUB_WORKSPACE/service"
+      - name: Run central quality gate
+        working-directory: central
+        shell: bash
+        run: scripts/quality-gate "$GITHUB_WORKSPACE/service" "$GITHUB_WORKSPACE/evidence/quality-evidence.json"
+      - name: Upload quality evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: quality-evidence
+          path: evidence/quality-evidence.json
+          if-no-files-found: error

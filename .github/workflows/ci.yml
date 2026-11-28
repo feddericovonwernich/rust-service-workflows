@@ -1,0 +1,102 @@
+name: central-ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: central-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  shell:
+    name: shell
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Install pinned ShellCheck and JSON Schema validator
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --output shellcheck.tar.xz \
+            https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+          curl --fail --location --retry 3 --output sha256sums.txt \
+            https://github.com/koalaman/shellcheck/releases/download/v0.11.0/sha256sums.txt
+          grep '  shellcheck-v0.11.0.linux.x86_64.tar.xz$' sha256sums.txt | sha256sum --check --status
+          tar -xJf shellcheck.tar.xz
+          install -m 0755 shellcheck-v0.11.0/shellcheck "$RUNNER_TEMP/shellcheck"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/shellcheck" --version | grep -Fx 'version: 0.11.0'
+          python3 -m pip install --disable-pip-version-check check-jsonschema==0.36.0
+          check-jsonschema --version | grep -F '0.36.0'
+      - name: Check Bash syntax and ShellCheck
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' shell_files < <(find scripts tests -type f \( -name '*.sh' -o -path 'scripts/quality-gate' -o -path 'scripts/image-tags' -o -path 'scripts/check-exception-review' \) -print0)
+          ((${#shell_files[@]} > 0))
+          bash -n "${shell_files[@]}"
+          shellcheck --external-sources --shell=bash "${shell_files[@]}"
+      - name: Validate evidence schema
+        run: check-jsonschema --check-metaschema schemas/quality-evidence.schema.json
+
+  quality-gate:
+    name: quality-gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Install pinned JSON Schema validator
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check check-jsonschema==0.36.0
+          check-jsonschema --version | grep -F '0.36.0'
+          mkdir -p /tmp/omp-tools/check-jsonschema-bin
+          ln -sf "$(command -v check-jsonschema)" /tmp/omp-tools/check-jsonschema-bin/check-jsonschema
+      - name: Run fixture shell tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test in tests/*.sh; do
+            bash "$test"
+          done
+
+  workflow-security:
+    name: workflow-security
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Install pinned actionlint
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --output actionlint.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_x86_64.tar.gz
+          curl --fail --location --retry 3 --output checksums.txt \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_checksums.txt
+          grep '  actionlint_1.7.12_linux_x86_64.tar.gz$' checksums.txt | sha256sum --check --status
+          tar -xzf actionlint.tar.gz actionlint
+          install -m 0755 actionlint "$RUNNER_TEMP/actionlint"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/actionlint" -version | grep -F '1.7.12'
+      - name: Run actionlint
+        run: actionlint -color
+      - name: Install pinned zizmor
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo install --locked zizmor@1.33.1
+          zizmor --version | grep -F '1.33.1'
+      - name: Run zizmor
+        run: zizmor --pedantic .github/workflows

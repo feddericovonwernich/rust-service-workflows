@@ -90,3 +90,7 @@ Configure the external GitHub `main` ruleset to require exactly these stable che
 ## Governance
 
 Central `main` requires a pull request and the required central status checks above. No human approval is required; direct pushes and force-pushes are disabled. The ruleset is configured outside this repository. A required check in this repository can be weakened with its workflow code, so central workflow changes carry accepted residual risk; CI includes static workflow/security analysis and fixture tests.
+
+## Central CI
+
+Central CI syntax-checks and ShellChecks the gate, every Task 3 shell script, and fixture shell tests; it runs each root fixture test, validates the evidence schema, and runs pinned actionlint and zizmor. The reusable quality workflow checks out caller and central repositories separately, runs the central gate, uploads its evidence, and checks exception approval only for caller pull requests that change `.quality-exceptions.json`.

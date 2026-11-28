@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  printf 'usage: %s <event> <ref> <full-sha>\n' "${0##*/}" >&2
+  exit 1
+}
+
+[[ $# == 3 ]] || usage
+event=$1
+ref=$2
+sha=$3
+[[ $sha =~ ^[0-9a-f]{40}$ ]] || usage
+
+if [[ $event == push && $ref == refs/heads/main ]]; then
+  printf 'main\nsha-%s\n' "$sha"
+  exit
+fi
+
+[[ $event == workflow_dispatch && $ref == refs/heads/* ]] || usage
+branch=${ref#refs/heads/}
+export LC_ALL=C
+branch=${branch,,}
+slug=$(printf '%s' "$branch" | sed -E 's/[^a-z0-9_.-]+/-/g; s/^-+//; s/-+$//')
+slug=${slug:0:50}
+[[ -n $slug ]] || usage
+printf 'branch-%s-%s\nsha-%s\n' "$slug" "$sha" "$sha"
