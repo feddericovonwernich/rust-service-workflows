@@ -1,6 +1,37 @@
 # Quality policy
 
-This file is the versioned policy consumed by the reusable quality workflow and the local pre-commit bootstrap. Tool versions and workflow action SHAs must be pinned here or in the relevant lock/config file before implementation.
+This versioned policy is consumed by the reusable quality workflow and the local pre-commit bootstrap. Commands run from the checked-out service repository. A missing pinned tool, configuration, report, exception record, or required command is a gate failure.
+
+## Toolchain and command pins
+
+The selected releases below were current stable releases on 2026-11-28 and are compatible with Rust 1.100.0. Install each Cargo tool with `cargo install --locked <crate>@<version>`; obtain the non-Cargo binaries from the linked release and verify its published checksum before use.
+
+| Tool | Exact version and primary source | Required invocation |
+| --- | --- | --- |
+| Rust toolchain (Cargo, rustfmt, Clippy, llvm-tools) | [1.100.0](https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/) | `rustup toolchain install 1.100.0 --profile minimal --component clippy --component rustfmt --component llvm-tools-preview`; use `cargo +1.100.0` for every Cargo command below. |
+| cargo-llvm-cov | [0.9.2](https://github.com/taiki-e/cargo-llvm-cov/releases/tag/v0.9.2) | `cargo +1.100.0 llvm-cov --workspace --all-features --locked --json --output-path target/llvm-cov/coverage.json`; fail unless production Rust line coverage is strictly greater than 80%. |
+| cargo-mutants | [27.1.0](https://github.com/sourcefrog/cargo-mutants/releases/tag/v27.1.0) | `cargo +1.100.0 mutants --workspace --all-features --output target/cargo-mutants`; fail unless the production-crate mutation score is at least 80%. |
+| cargo-deny | [0.22.2](https://github.com/EmbarkStudios/cargo-deny/releases/tag/0.22.2) | `cargo +1.100.0 deny check advisories bans licenses sources`; fail on dependency advisories and licenses as specified below. |
+| Trivy | [0.76.2](https://github.com/aquasecurity/trivy/releases/tag/v0.76.2) | `trivy fs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format json --output target/trivy-fs.json .` and `trivy image --severity HIGH,CRITICAL --exit-code 1 --format json --output target/trivy-image.json <image-digest>`; HIGH/CRITICAL findings fail and lower severities are reported. |
+| Syft | [1.57.2](https://github.com/anchore/syft/releases/tag/v1.57.2) | `syft <image-digest> -o spdx-json=target/sbom.spdx.json`; retain the SBOM with the image digest and source revision. |
+| actionlint | [1.7.12](https://github.com/rhysd/actionlint/releases/tag/v1.7.12) | `actionlint -color`; any workflow lint failure fails central CI. |
+| ShellCheck | [0.11.0](https://github.com/koalaman/shellcheck/releases/tag/v0.11.0) | `shellcheck --external-sources --shell=bash scripts/quality-gate scripts/image-tags tests/quality-gate.sh tests/image-tags.sh`; any shell lint failure fails central CI. |
+| zizmor | [1.33.1](https://github.com/zizmorcore/zizmor/releases/tag/v1.33.1) | `zizmor --pedantic .github/workflows`; any workflow security finding fails central CI. |
+
+The baseline Rust commands are `cargo +1.100.0 fmt --all -- --check`, `cargo +1.100.0 check --locked`, `cargo +1.100.0 build --locked --release`, `cargo +1.100.0 clippy --all-targets --locked -- -D warnings`, and `cargo +1.100.0 test --locked`.
+
+## GitHub Action pins
+
+Workflow YAML must use these full commit SHAs, never a tag or branch. The parenthesized tag is informational and the linked tag is the primary source for the pin.
+
+| Action | Full commit SHA (tag) | Use |
+| --- | --- | --- |
+| [`actions/checkout`](https://github.com/actions/checkout/tree/v6) | `d23441a48e516b6c34aea4fa41551a30e30af803` (`v6`) | Check out central or caller source. |
+| [`actions/upload-artifact`](https://github.com/actions/upload-artifact/tree/v7) | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` (`v7`) | Upload quality evidence and verified image transfer artifacts. |
+| [`actions/download-artifact`](https://github.com/actions/download-artifact/tree/v8) | `9000827ccba6bdab643e8b6fd33ac0654aef8333` (`v8`) | Retrieve evidence and verified image transfer artifacts. |
+| [`docker/setup-buildx-action`](https://github.com/docker/setup-buildx-action/tree/v4) | `f87e5991a6d7451dcb8d9637bfbc97413f497069` (`v4`) | Configure the OCI builder. |
+| [`docker/login-action`](https://github.com/docker/login-action/tree/v4) | `8aa5831fb8d48d8f76594c7ddde61ae58019f550` (`v4`) | Authenticate only in the final publication job. |
+| [`docker/build-push-action`](https://github.com/docker/build-push-action/tree/v7) | `c3c9e263c25d99ce0380d002d59b67737d91b0dc` (`v7`) | Build, export, and publish the verified OCI image. |
 
 ## Required checks
 
@@ -17,9 +48,21 @@ This file is the versioned policy consumed by the reusable quality workflow and 
 - Dependency advisory and image scans; HIGH/CRITICAL findings fail, lower severities are reported.
 - SBOM and machine-readable evidence keyed by source revision and, for images, image digest.
 
+## Exception evidence
+
+An exception is one JSON object in the service repository's `.quality-exceptions.json` array. Every record must contain these non-empty fields: `package_or_component`, `license_or_advisory_id`, `reason`, `approving_owner`, `compensating_controls`, and `expiry` (an ISO 8601 `YYYY-MM-DD` date). Use `not applicable` for `compensating_controls` only when there is no relevant control. The record must identify exactly one affected package/component and one license or advisory identifier. The gate rejects a missing, malformed, unapproved, or expired record and records the exception alongside, rather than instead of, the finding; exceptions never silently suppress findings.
+
 ## License policy
 
-Allow MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, and Unicode-3.0. Block unknown and strong-copyleft licenses unless an explicit exception is approved. Exceptions must include the affected package/component, license or advisory identifier, reason, approving owner, compensating controls where relevant, and an expiry date. Expired or malformed exceptions fail the gate; exceptions never silently suppress findings.
+Allow MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, and Unicode-3.0. Block unknown and strong-copyleft licenses unless an explicit exception defined above is approved and unexpired.
+
+## Required central status checks
+
+Configure the external GitHub `main` ruleset to require exactly these stable check names from the central repository:
+
+- `central-ci / shell`
+- `central-ci / quality-gate`
+- `central-ci / workflow-security`
 
 ## Workflow permissions and publication
 
@@ -32,4 +75,4 @@ Allow MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, and Unicode-3.0. B
 
 ## Governance
 
-Central `main` requires a pull request and required CI status checks. No human approval is required; direct pushes and force-pushes are disabled. The ruleset is configured outside this repository. A required check in this repository can be weakened with its workflow code, so central workflow changes carry accepted residual risk; CI includes static workflow/security analysis and fixture tests.
+Central `main` requires a pull request and the required central status checks above. No human approval is required; direct pushes and force-pushes are disabled. The ruleset is configured outside this repository. A required check in this repository can be weakened with its workflow code, so central workflow changes carry accepted residual risk; CI includes static workflow/security analysis and fixture tests.
