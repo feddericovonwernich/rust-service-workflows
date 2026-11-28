@@ -21,7 +21,20 @@
     },
     "checks": {
       "type": "object",
-      "additionalProperties": {"$ref": "#/$defs/check"}
+      "additionalProperties": false,
+      "properties": {
+        "format": {"$ref": "#/$defs/reportedCheck"},
+        "cargo_check": {"$ref": "#/$defs/reportedCheck"},
+        "build": {"$ref": "#/$defs/reportedCheck"},
+        "clippy": {"$ref": "#/$defs/reportedCheck"},
+        "unit_tests": {"$ref": "#/$defs/reportedCheck"},
+        "integration": {"$ref": "#/$defs/reportedCheck"},
+        "contracts": {"$ref": "#/$defs/reportedCheck"},
+        "architecture": {"$ref": "#/$defs/reportedCheck"},
+        "coverage": {"$ref": "#/$defs/coverageCheck"},
+        "mutation": {"$ref": "#/$defs/mutationCheck"},
+        "dependency_policy": {"$ref": "#/$defs/reportedCheck"}
+      }
     },
     "security": {
       "type": "object",
@@ -41,23 +54,35 @@
     }
   },
   "$defs": {
-    "check": {
+    "reportedCheck": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["status"],
+      "required": ["status", "report"],
       "properties": {
-        "status": {"enum": ["passed", "failed", "skipped"]},
+        "status": {"const": "passed"},
         "report": {"type": "string", "minLength": 1},
-        "line_percent": {"type": "number", "minimum": 0, "maximum": 100},
-        "score": {"type": "number", "minimum": 0, "maximum": 100}
+        "line_percent": {"type": "number", "exclusiveMinimum": 80, "maximum": 100},
+        "score": {"type": "number", "minimum": 80, "maximum": 100}
       }
+    },
+    "coverageCheck": {
+      "allOf": [
+        {"$ref": "#/$defs/reportedCheck"},
+        {"required": ["line_percent"], "properties": {"line_percent": {"type": "number", "exclusiveMinimum": 80, "maximum": 100}}}
+      ]
+    },
+    "mutationCheck": {
+      "allOf": [
+        {"$ref": "#/$defs/reportedCheck"},
+        {"required": ["score"], "properties": {"score": {"type": "number", "minimum": 80, "maximum": 100}}}
+      ]
     },
     "securityCheck": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["status"],
+      "required": ["status", "report", "findings"],
       "properties": {
-        "status": {"enum": ["passed", "failed", "skipped"]},
+        "status": {"enum": ["passed", "failed"]},
         "report": {"type": "string", "minLength": 1},
         "findings": {"type": "object"}
       }
@@ -67,7 +92,6 @@
     {
       "if": {"properties": {"success": {"const": true}}},
       "then": {
-        "required": ["checks"],
         "properties": {
           "source": {
             "properties": {
@@ -77,13 +101,14 @@
             }
           },
           "checks": {
-            "required": ["format", "cargo_check", "build", "clippy", "unit_tests", "integration", "contracts", "architecture", "coverage", "mutation", "dependency_policy"],
-            "properties": {
-              "coverage": {"required": ["status", "report", "line_percent"]},
-              "mutation": {"required": ["status", "report", "score"]}
-            }
+            "required": ["format", "cargo_check", "build", "clippy", "unit_tests", "integration", "contracts", "architecture", "coverage", "mutation", "dependency_policy"]
           },
-          "security": {"required": ["filesystem"]}
+          "security": {
+            "required": ["filesystem"],
+            "properties": {
+              "filesystem": {"properties": {"status": {"const": "passed"}}}
+            }
+          }
         }
       }
     },

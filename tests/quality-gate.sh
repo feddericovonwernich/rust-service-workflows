@@ -33,7 +33,7 @@ setup_service() {
 make_tools() {
   local directory=$1
   mkdir -p "$directory"
-  for command in env bash mkdir git sha256sum date dirname mv rm; do
+  for command in env bash mkdir git sha256sum date dirname mv rm grep mktemp realpath; do
     ln -s "$(type -P "$command")" "$directory/$command"
   done
 
@@ -51,7 +51,11 @@ case ${1-} in
       printf 'cargo-llvm-cov 0.9.2\n'
     else
       mkdir -p target/llvm-cov
-      printf '%s\n' '{"data":[{"totals":{"lines":{"percent":81.0}}}]}' > target/llvm-cov/coverage.json
+      if [[ ${COVERAGE_NESTED_MAX-} == 1 ]]; then
+        printf '%s\n' '{"data":[{"totals":{"lines":{"percent":79.0}},"files":[{"lines":{"percent":100.0}}]}]}' > target/llvm-cov/coverage.json
+      else
+        printf '%s\n' '{"data":[{"totals":{"lines":{"percent":81.0}}}]}' > target/llvm-cov/coverage.json
+      fi
     fi
     ;;
   mutants)
@@ -65,7 +69,27 @@ case ${1-} in
   deny)
     if [[ ${2-} == --version ]]; then
       printf 'cargo-deny 0.22.2\n'
+      exit 0
     fi
+    config=
+    while (($#)); do
+      if [[ $1 == --config ]]; then
+        config=$2
+        shift 2
+      else
+        shift
+      fi
+    done
+    if [[ -n ${LICENSE_FINDING-} ]]; then
+      if [[ -n $config && -f $config ]] &&
+        { grep -Fqx "allow = [\"$LICENSE_FINDING\"]" "$config" ||
+          grep -Fq "allow = [\"$LICENSE_FINDING\"], name = \"${LICENSE_PACKAGE-}\"" "$config"; }; then
+        exit 0
+      fi
+      [[ -z $config && -f deny.toml ]] && exit 0
+      exit 1
+    fi
+    [[ -z $config || -f $config ]] || exit 1
     ;;
   check)
     [[ ${FAIL_CARGO_CHECK-} != 1 ]]
@@ -98,7 +122,13 @@ while (($#)); do
 done
 [[ -n $output ]] || exit 1
 mkdir -p "$(dirname "$output")"
-printf '%s\n' '{"Results":[{"Vulnerabilities":[{"VulnerabilityID":"LOW-1","Severity":"LOW"}]}]}' > "$output"
+if [[ ${TRIVY_MALFORMED-} == 1 ]]; then
+  printf '%s\n' '{}' > "$output"
+elif [[ ${TRIVY_HIGH-} == 1 ]]; then
+  printf '%s\n' '{"Results":[{"Vulnerabilities":[{"VulnerabilityID":"HIGH-1","Severity":"HIGH"},{"VulnerabilityID":"LOW-1","Severity":"LOW"}]}]}' > "$output"
+else
+  printf '%s\n' '{"Results":[{"Vulnerabilities":[{"VulnerabilityID":"LOW-1","Severity":"LOW"},{"VulnerabilityID":"MEDIUM-1","Severity":"MEDIUM"}]}]}' > "$output"
+fi
 EOF
   cat > "$directory/jq" <<'EOF'
 #!/usr/bin/env bash
@@ -108,7 +138,15 @@ if [[ ${1-} == --version ]]; then
 fi
 exec /usr/bin/jq "$@"
 EOF
-  chmod +x "$directory/cargo" "$directory/rustc" "$directory/trivy" "$directory/jq"
+  cat > "$directory/check-jsonschema" <<'EOF'
+#!/usr/bin/env bash
+if [[ ${1-} == --version ]]; then
+  printf 'check-jsonschema, version 0.36.0\n'
+  exit 0
+fi
+[[ ${VALIDATOR_REJECT-} != 1 ]]
+EOF
+  chmod +x "$directory/cargo" "$directory/rustc" "$directory/trivy" "$directory/jq" "$directory/check-jsonschema"
 }
 
 run_gate() {
@@ -133,7 +171,8 @@ revision=$(git -C "$service" rev-parse HEAD)
 /usr/bin/jq -e --arg revision "$revision" '
   .success == true and .source.revision == $revision and
   .checks.coverage.line_percent == 81 and .checks.mutation.score == 80 and
-  .security.filesystem.findings.Results[0].Vulnerabilities[0].Severity == "LOW"
+  ([.checks[] | .report] | all(type == "string" and length > 0)) and
+  .security.filesystem.findings.Results[0].Vulnerabilities[1].Severity == "MEDIUM"
 ' "$evidence" >/dev/null || fail 'successful evidence is incomplete'
 
 missing_evidence="$TMP/missing-checkout.json"
@@ -170,6 +209,77 @@ printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$service/scripts/quality-archite
 chmod +x "$service/scripts/quality-architecture"
 evidence="$TMP/absent-evidence.json"
 expect_failure run_gate "$tools" "$service" "$evidence"
+assert_failure_evidence "$evidence"
+
+service=$(setup_service aggregate-coverage)
+evidence="$TMP/aggregate-coverage.json"
+expect_failure run_gate "$tools" "$service" "$evidence" COVERAGE_NESTED_MAX=1
+assert_failure_evidence "$evidence"
+
+service=$(setup_service widened-license)
+printf '%s\n' '[licenses]' 'allow = ["GPL-3.0-only"]' > "$service/deny.toml"
+evidence="$TMP/widened-license.json"
+expect_failure run_gate "$tools" "$service" "$evidence" LICENSE_FINDING=GPL-3.0-only LICENSE_PACKAGE=bad-license
+assert_failure_evidence "$evidence"
+
+service=$(setup_service exact-license-exception)
+printf '%s\n' '[{"package_or_component":"bad-license","license_or_advisory_id":"GPL-3.0-only","reason":"fixture","approving_owner":"owner","compensating_controls":"not applicable","expiry":"2999-01-01"}]' > "$service/.quality-exceptions.json"
+evidence="$TMP/exact-license-exception.json"
+run_gate "$tools" "$service" "$evidence" LICENSE_FINDING=GPL-3.0-only LICENSE_PACKAGE=bad-license
+
+service=$(setup_service mismatched-license-exception)
+printf '%s\n' '[{"package_or_component":"bad-license","license_or_advisory_id":"MIT","reason":"fixture","approving_owner":"owner","compensating_controls":"not applicable","expiry":"2999-01-01"}]' > "$service/.quality-exceptions.json"
+evidence="$TMP/mismatched-license-exception.json"
+expect_failure run_gate "$tools" "$service" "$evidence" LICENSE_FINDING=GPL-3.0-only LICENSE_PACKAGE=bad-license
+assert_failure_evidence "$evidence"
+
+service=$(setup_service high-trivy)
+evidence="$TMP/high-trivy.json"
+expect_failure run_gate "$tools" "$service" "$evidence" TRIVY_HIGH=1
+/usr/bin/jq -e '
+  .success == false and .security.filesystem.status == "failed" and
+  [.security.filesystem.findings.Results[0].Vulnerabilities[].Severity] == ["HIGH", "LOW"]
+' "$evidence" >/dev/null || fail 'Trivy findings were not preserved'
+
+service=$(setup_service malformed-trivy)
+evidence="$TMP/malformed-trivy.json"
+expect_failure run_gate "$tools" "$service" "$evidence" TRIVY_MALFORMED=1
+assert_failure_evidence "$evidence"
+
+service=$(setup_service symlinked-artifact)
+mkdir -p "$service/target/quality"
+ln -s /etc/passwd "$service/target/quality/contracts.out"
+printf '%s\n' '#!/usr/bin/env bash' 'mkdir -p target/quality' 'printf "%s\n" "{\"status\":\"passed\",\"summary\":\"fixture\",\"artifacts\":[\"target/quality/contracts.out\"]}" > target/quality/contracts.json' > "$service/scripts/quality-contracts"
+chmod +x "$service/scripts/quality-contracts"
+evidence="$TMP/symlinked-artifact.json"
+expect_failure run_gate "$tools" "$service" "$evidence"
+assert_failure_evidence "$evidence"
+
+service=$(setup_service status-only-report)
+printf '%s\n' '#!/usr/bin/env bash' 'mkdir -p target/quality' 'printf "%s\n" "{\"status\":\"passed\"}" > target/quality/contracts.json' > "$service/scripts/quality-contracts"
+chmod +x "$service/scripts/quality-contracts"
+evidence="$TMP/status-only-report.json"
+expect_failure run_gate "$tools" "$service" "$evidence"
+assert_failure_evidence "$evidence"
+
+service=$(setup_service malformed-report)
+printf '%s\n' '#!/usr/bin/env bash' 'mkdir -p target/quality' 'printf "%s\n" "{" > target/quality/contracts.json' > "$service/scripts/quality-contracts"
+chmod +x "$service/scripts/quality-contracts"
+evidence="$TMP/malformed-report.json"
+expect_failure run_gate "$tools" "$service" "$evidence"
+assert_failure_evidence "$evidence"
+
+service=$(setup_service missing-validator)
+missing_validator="$TMP/tools-no-validator"
+cp -a "$tools" "$missing_validator"
+rm "$missing_validator/check-jsonschema"
+evidence="$TMP/missing-validator.json"
+expect_failure run_gate "$missing_validator" "$service" "$evidence"
+assert_failure_evidence "$evidence"
+
+service=$(setup_service rejected-evidence)
+evidence="$TMP/rejected-evidence.json"
+expect_failure run_gate "$tools" "$service" "$evidence" VALIDATOR_REJECT=1
 assert_failure_evidence "$evidence"
 
 printf 'quality-gate tests passed\n'

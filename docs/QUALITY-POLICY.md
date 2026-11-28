@@ -9,11 +9,12 @@ The selected releases below were current stable releases on 2026-11-28 and are c
 | Tool | Exact version and primary source | Required invocation |
 | --- | --- | --- |
 | Rust toolchain (Cargo, rustfmt, Clippy, llvm-tools) | [1.100.0](https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/) | `rustup toolchain install 1.100.0 --profile minimal --component clippy --component rustfmt --component llvm-tools-preview`; use `cargo +1.100.0` for every Cargo command below. |
-| cargo-llvm-cov | [0.9.2](https://github.com/taiki-e/cargo-llvm-cov/releases/tag/v0.9.2) | `cargo +1.100.0 llvm-cov --workspace --all-features --locked --json --output-path target/llvm-cov/coverage.json`; fail unless production Rust line coverage is strictly greater than 80%. |
+| cargo-llvm-cov | [0.9.2](https://github.com/taiki-e/cargo-llvm-cov/releases/tag/v0.9.2) | `cargo +1.100.0 llvm-cov --workspace --all-features --locked --json --output-path target/llvm-cov/coverage.json`; fail unless the aggregate `data[0].totals.lines.percent` is strictly greater than 80%. |
 | cargo-mutants | [27.1.0](https://github.com/sourcefrog/cargo-mutants/releases/tag/v27.1.0) | `cargo +1.100.0 mutants --workspace --all-features --output target/cargo-mutants`; fail unless the production-crate mutation score is at least 80%. |
-| cargo-deny | [0.22.2](https://github.com/EmbarkStudios/cargo-deny/releases/tag/0.22.2) | `cargo +1.100.0 deny check bans licenses sources`; checks bans, licenses, and sources only. Its [advisory check](https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html) is intentionally excluded because it emits errors for every vulnerability advisory. |
+| cargo-deny | [0.22.2](https://github.com/EmbarkStudios/cargo-deny/releases/tag/v0.22.2) | `cargo +1.100.0 deny --config <central-generated-config> check bans licenses sources`; the generated config starts from the checked-in central allowlist and adds only valid, unexpired exact package+SPDX exceptions. Caller `deny.toml` is never used. Its [advisory check](https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html) is intentionally excluded because it emits errors for every vulnerability advisory. |
 | Trivy | [0.76.2](https://github.com/aquasecurity/trivy/releases/tag/v0.76.2) | `trivy fs --scanners vuln --format json --output target/trivy-fs.json .` and `trivy image --scanners vuln --format json --output target/trivy-image.json <image-digest>`; each unfiltered JSON report retains all dependency or image vulnerability severities. |
 | jq | [1.8.2](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) | `jq -e 'all(.Results[]?.Vulnerabilities[]?; .Severity != "HIGH" and .Severity != "CRITICAL")' target/trivy-fs.json` and the same command for `target/trivy-image.json`; only HIGH/CRITICAL findings fail. |
+| check-jsonschema | [0.36.0](https://github.com/python-jsonschema/check-jsonschema/releases/tag/0.36.0) | Install with `python3 -m pip install check-jsonschema==0.36.0`; validate evidence with `check-jsonschema --schemafile schemas/quality-evidence.schema.json <evidence.json>`. A missing or non-matching validator fails the gate. |
 | Syft | [1.57.2](https://github.com/anchore/syft/releases/tag/v1.57.2) | `syft <image-digest> -o spdx-json=target/sbom.spdx.json`; retain the SBOM with the image digest and source revision. |
 | actionlint | [1.7.12](https://github.com/rhysd/actionlint/releases/tag/v1.7.12) | `actionlint -color`; any workflow lint failure fails central CI. |
 | ShellCheck | [0.11.0](https://github.com/koalaman/shellcheck/releases/tag/v0.11.0) | `shellcheck --external-sources --shell=bash scripts/quality-gate scripts/image-tags tests/quality-gate.sh tests/image-tags.sh`; any shell lint failure fails central CI. |
@@ -22,6 +23,16 @@ The selected releases below were current stable releases on 2026-11-28 and are c
 Trivy's unfiltered JSON reports are required evidence for all dependency and image vulnerability severities. The pinned jq predicate is the sole severity gate: it fails only when either report contains HIGH or CRITICAL vulnerabilities; UNKNOWN, LOW, and MEDIUM findings remain reported and do not fail the gate.
 
 The baseline Rust commands are `cargo +1.100.0 fmt --all -- --check`, `cargo +1.100.0 check --locked`, `cargo +1.100.0 build --locked --release`, `cargo +1.100.0 clippy --all-targets --locked -- -D warnings`, and `cargo +1.100.0 test --locked`.
+
+## Service check-report contract
+
+Each service-specific command remains required because it owns the service's Testcontainers, schema-compatibility, and architecture tooling:
+
+- `scripts/quality-integration` writes `target/quality/integration.json`.
+- `scripts/quality-contracts` writes `target/quality/contracts.json`.
+- `scripts/quality-architecture` writes `target/quality/architecture.json`.
+
+Each JSON report must be an object with `status: "passed"`, a non-empty `summary`, and a non-empty `artifacts` array of relative paths. Every listed artifact must be a non-empty file inside the service checkout and cannot be the JSON report itself. A status-only report is invalid.
 
 ## GitHub Action pins
 
