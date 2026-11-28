@@ -19,11 +19,11 @@ Build `feddericovonwernich/rust-service-workflows`, the public source of the reu
 - Accepted risk: workflow code and its self-checks share a repository, so a faulty change can weaken its own checks. Static workflow/security analysis and externally configured branch rules reduce but do not eliminate this risk.
 - Exact compatible tool/action versions are pinned before implementation and recorded in `QUALITY-POLICY.md`; do not use floating action tags.
 
-The completed policy pinning task fixes the tools and GitHub Action commits, the exception evidence contract, and the required central status-check names consumed by later tasks.
+The completed policy pinning task fixes the tools and GitHub Action commits, the exception evidence contract, the required central status-check names, and the full-report/high-critical-only vulnerability gate consumed by later tasks.
 
 ## Work plan
 
-1. **Pin tools and complete policy (complete).** `QUALITY-POLICY.md` records compatible stable Rust/tool releases, full GitHub Action commit SHAs, required invocations, exception evidence fields, and central ruleset check names.
+1. **Pin tools and complete policy (complete).** `QUALITY-POLICY.md` records compatible stable Rust/tool releases, full GitHub Action commit SHAs, required invocations, exception evidence fields, central ruleset check names, and unfiltered dependency/image findings with only HIGH/CRITICAL severity failures.
 2. **Implement the shared quality gate.** Add `scripts/quality-gate`, accepting a service checkout path. It runs the repository's formatter, check/build, clippy, tests, Testcontainers integration tests, coverage, mutation, contract, architecture, dependency/license/security checks, and emits revision-keyed JSON evidence. Fail closed on missing tools, missing evidence, network failure, or nonzero checks.
 3. **Test the quality gate.** Add a small fixture service plus deterministic tests for argument handling, failed checks, missing evidence, and successful evidence. Validate license and security exception expiry behavior.
 4. **Add central self-CI.** `.github/workflows/ci.yml` checks shell scripts and workflow YAML, runs fixture behavior tests, validates the JSON schema, and performs static workflow/security analysis. Configure required status-check names in GitHub rulesets.
