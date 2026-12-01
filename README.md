@@ -35,4 +35,4 @@ jobs:
 
 ## Status
 
-Implementation is in progress; use the plan and policy as the source of truth.
+Implementation is in progress; use the plan and policy as the source of truth. Central `main` is protected by repository ruleset `28484672`. The real reusable-workflow fixture run is deferred until the service template contains a caller; no GHCR image has been published.

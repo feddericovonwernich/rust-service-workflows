@@ -89,7 +89,9 @@ Configure the external GitHub `main` ruleset to require exactly these stable che
 
 ## Governance
 
-Central `main` requires a pull request and the required central status checks above. No human approval is required; direct pushes and force-pushes are disabled. The ruleset is configured outside this repository. A required check in this repository can be weakened with its workflow code, so central workflow changes carry accepted residual risk; CI includes static workflow/security analysis and fixture tests.
+As of 2026-12-01, repository ruleset `28484672` (`Protect main with central CI`) is active for `refs/heads/main`. It requires PRs and the three checks listed under “Required central status checks,” has zero required approvals and no bypass actors, and blocks non-fast-forward updates; strict up-to-date checks are disabled. GitHub's ruleset and branch-rules APIs confirmed the live configuration.
+
+Central self-checks remain mutable alongside workflow code; this residual risk is accepted. CI includes static workflow/security analysis and fixture tests. `bash tests/quality-gate.sh` passed with test-tool shims and the real evidence schema; this verifies gate behavior, not a GitHub Actions workflow run. A real caller-fixture workflow run is deferred until `rust-service-template` contains a service caller.
 
 ## Central CI
 

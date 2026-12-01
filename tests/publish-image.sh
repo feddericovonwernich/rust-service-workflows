@@ -91,7 +91,16 @@ require(tag_file_lines == ["done < image-transfer/tags.txt"],
 require('digest=$(docker buildx imagetools inspect --format \'{{.Manifest.Digest}}\' "$REGISTRY_IMAGE:sha-$SOURCE_SHA")' in publish_step,
         "publish queries the registry manifest digest")
 require("[[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]" in publish_step, "registry digest is validated")
-evidence = executable_lines(step("publish", "Add published image evidence")["run"])
+require("printf 'digest=%s\\n' \"$digest\" >> \"$GITHUB_OUTPUT\"" in publish_step,
+        "publish exports the queried digest")
+evidence_step = step("publish", "Add published image evidence")
+require(evidence_step["env"] == {
+    "REGISTRY_DIGEST": "${{ steps.registry.outputs.digest }}"
+}, "evidence consumes the registry-step digest")
+evidence = executable_lines(evidence_step["run"])
+require(any(line.startswith('jq --arg digest "$REGISTRY_DIGEST"') for line in evidence) and
+        any("digest: $digest" in line and "sbom_reference" in line for line in evidence),
+        "evidence records the queried GHCR digest")
 require("check-jsonschema --schemafile central/schemas/quality-evidence.schema.json quality/quality-evidence.json" in evidence,
         "published evidence is schema-validated")
 

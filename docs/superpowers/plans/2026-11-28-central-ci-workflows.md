@@ -127,8 +127,8 @@
 - Consumes: stable required check names from Task 1 and workflows from Tasks 3–4.
 - Produces: protected central `main` and recorded verification evidence.
 
-- [ ] Configure `main` to require PRs and the central CI status checks, with no approval requirement, no direct push, and no force push.
-- [ ] Verify the actual GitHub ruleset settings; document that self-checks remain mutable alongside workflows and that this residual risk was accepted.
-- [ ] Run the quality workflow against a minimal Rust fixture and inspect the evidence artifact.
-- [ ] Use fixture evidence to verify branch dispatch emits only branch-specific and SHA tags, the publish job alone has package-write permission, and the image digest matches the GHCR manifest query; do not perform a live GHCR publication in this central-repository task.
-- [ ] Update this plan's checkboxes and `docs/QUALITY-POLICY.md` with verified results; do not claim an end-to-end workflow run without observed GitHub output.
+- [x] Configure `main` to require PRs and the central CI status checks, with no approval requirement, no direct push, and no force push.
+- [x] Verify the actual GitHub ruleset settings; document that self-checks remain mutable alongside workflows and that this residual risk was accepted.
+- [ ] Run the quality workflow against a minimal Rust fixture and inspect the evidence artifact. (Deferred with user approval until the template contains a service caller.)
+- [x] Use fixture contract tests to verify branch-dispatch tags, publish-only package-write permission, and GHCR query-to-evidence digest flow; do not perform a live GHCR publication in this central-repository task.
+- [x] Update this plan's checkboxes and `docs/QUALITY-POLICY.md` with verified results; do not claim an end-to-end workflow run without observed GitHub output.
