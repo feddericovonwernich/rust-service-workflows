@@ -61,6 +61,18 @@ derive_tags = step("build", "Derive allowed tags")
 require(derive_tags["env"] == validation["env"], "build derives tag identity from caller context")
 require('central/scripts/image-tags "$SOURCE_EVENT" "$SOURCE_REF" "$SOURCE_SHA" > "$RUNNER_TEMP/tags.txt"' in executable_lines(derive_tags["run"]),
         "build tags come from the central tag policy")
+smoke = executable_lines(step("build", "Smoke test dependency-backed readiness")["run"])
+for required_line in (
+    'network=$(docker network create image-smoke)',
+    'postgres:17.2-alpine',
+    'rabbitmq:4.1-alpine',
+    'SERVICE_OTLP_ENDPOINT=http://127.0.0.1:4318',
+    'SERVICE_DATABASE_URL=postgres://postgres:postgres@smoke-postgres:5432/service',
+    'SERVICE_RABBITMQ_URL=amqp://smoke:smoke@smoke-rabbitmq:5672/%2f',
+    'curl --fail --silent --show-error "http://127.0.0.1:$service_port/health/ready"',
+):
+    require(any(required_line in line for line in smoke),
+            f"smoke waits for dependency-backed readiness: {required_line}")
 
 publish = jobs["publish"]
 require(publish["needs"] == "build", "publish waits for verified build")

@@ -74,21 +74,44 @@ jobs:
           context: .
           tags: local/service:build
           outputs: type=oci,dest=${{ runner.temp }}/image.tar
-      - name: Smoke test image liveness
+      - name: Smoke test dependency-backed readiness
         shell: bash
         run: |
           set -euo pipefail
-          docker load --input "$RUNNER_TEMP/image.tar"
-          container=$(docker run --detach --rm --name image-smoke local/service:build)
-          cleanup() { docker rm --force "$container" >/dev/null 2>&1 || true; }
+          network=$(docker network create image-smoke)
+          cleanup() {
+            docker logs image-smoke >&2 || true
+            docker rm --force image-smoke smoke-postgres smoke-rabbitmq >/dev/null 2>&1 || true
+            docker network rm "$network" >/dev/null 2>&1 || true
+          }
           trap cleanup EXIT
-          for _ in {1..10}; do
-            running=$(docker inspect --format '{{.State.Running}}' "$container")
-            health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container")
-            [[ $running == true ]] || exit 1
-            [[ $health == healthy || $health == none ]] && exit 0
-            [[ $health != unhealthy ]] || exit 1
-            sleep 2
+          docker run --detach --name smoke-postgres --network "$network" \
+            --env POSTGRES_DB=service --env POSTGRES_USER=postgres --env POSTGRES_PASSWORD=postgres \
+            postgres:17.2-alpine
+          docker run --detach --name smoke-rabbitmq --network "$network" \
+            --env RABBITMQ_DEFAULT_USER=smoke --env RABBITMQ_DEFAULT_PASS=smoke \
+            rabbitmq:4.1-alpine
+          for _ in {1..30}; do
+            docker exec smoke-postgres pg_isready --username=postgres --dbname=service && break
+            sleep 1
+          done
+          docker exec smoke-postgres pg_isready --username=postgres --dbname=service
+          for _ in {1..30}; do
+            docker exec smoke-rabbitmq rabbitmq-diagnostics -q ping && break
+            sleep 1
+          done
+          docker exec smoke-rabbitmq rabbitmq-diagnostics -q ping
+          docker run --detach --name image-smoke --network "$network" --publish 127.0.0.1::8080 \
+            --env SERVICE_OTLP_ENDPOINT=http://127.0.0.1:4318 \
+            --env SERVICE_DATABASE_URL=postgres://postgres:postgres@smoke-postgres:5432/service \
+            --env SERVICE_RABBITMQ_URL=amqp://smoke:smoke@smoke-rabbitmq:5672/%2f \
+            local/service:build
+          service_port=$(docker port image-smoke 8080/tcp | sed -E 's/.*:([0-9]+)$/\1/')
+          for _ in {1..30}; do
+            if curl --fail --silent --show-error "http://127.0.0.1:$service_port/health/ready"; then
+              exit 0
+            fi
+            sleep 1
           done
           exit 1
       - name: Install pinned image security tools
