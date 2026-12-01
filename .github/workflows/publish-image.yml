@@ -78,6 +78,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          docker load --input "$RUNNER_TEMP/image.tar"
           network=$(docker network create image-smoke)
           cleanup() {
             docker logs image-smoke >&2 || true

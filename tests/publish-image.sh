@@ -73,6 +73,11 @@ for required_line in (
 ):
     require(any(required_line in line for line in smoke),
             f"smoke waits for dependency-backed readiness: {required_line}")
+archive_load = 'docker load --input "$RUNNER_TEMP/image.tar"'
+service_start = 'docker run --detach --name image-smoke --network "$network" --publish 127.0.0.1::8080 \\'
+require(archive_load in smoke and service_start in smoke and smoke.index(archive_load) < smoke.index(service_start),
+        "smoke loads the OCI archive before starting the service")
+
 
 publish = jobs["publish"]
 require(publish["needs"] == "build", "publish waits for verified build")
