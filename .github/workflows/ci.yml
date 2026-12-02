@@ -80,12 +80,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 --output actionlint.tar.gz \
+          curl --fail --location --retry 3 --output actionlint_1.7.12_linux_amd64.tar.gz \
             https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
           curl --fail --location --retry 3 --output checksums.txt \
             https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_checksums.txt
           grep '  actionlint_1.7.12_linux_amd64.tar.gz$' checksums.txt | sha256sum --check --status
-          tar -xzf actionlint.tar.gz actionlint
+          tar -xzf actionlint_1.7.12_linux_amd64.tar.gz actionlint
           install -m 0755 actionlint "$RUNNER_TEMP/actionlint"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/actionlint" -version | grep -F '1.7.12'

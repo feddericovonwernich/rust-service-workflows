@@ -8,5 +8,7 @@ grep -Fq 'https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shell
 grep -Fq '8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198' "$CI"
 grep -Fq 'https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz' "$CI"
 grep -Fq 'actionlint_1.7.12_checksums.txt' "$CI"
+grep -Fq -- '--output actionlint_1.7.12_linux_amd64.tar.gz' "$CI"
+grep -Fq 'tar -xzf actionlint_1.7.12_linux_amd64.tar.gz actionlint' "$CI"
 
 printf 'CI tool release assets passed\n'
