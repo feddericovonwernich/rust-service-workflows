@@ -1,0 +1,236 @@
+name: publish-image
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate caller context
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out central tag helper
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: feddericovonwernich/rust-service-workflows
+          ref: main
+          path: central
+          persist-credentials: false
+      - name: Validate caller event and ref
+        env:
+          SOURCE_EVENT: ${{ github.event_name }}
+          SOURCE_REF: ${{ github.ref }}
+          SOURCE_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          central/scripts/image-tags "$SOURCE_EVENT" "$SOURCE_REF" "$SOURCE_SHA" > /dev/null
+
+  quality:
+    needs: validate
+    uses: ./.github/workflows/quality.yml # zizmor: ignore[self-repository] run the quality workflow from the caller revision
+    permissions:
+      contents: read
+      pull-requests: read # Needed to inspect exception-review approvals in the reusable quality workflow.
+
+  build:
+    name: Build and scan service image
+    needs: [validate, quality]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out caller service
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check out central publisher scripts
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: feddericovonwernich/rust-service-workflows
+          ref: main
+          path: central
+          persist-credentials: false
+      - name: Derive allowed tags
+        env:
+          SOURCE_EVENT: ${{ github.event_name }}
+          SOURCE_REF: ${{ github.ref }}
+          SOURCE_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          central/scripts/image-tags "$SOURCE_EVENT" "$SOURCE_REF" "$SOURCE_SHA" > "$RUNNER_TEMP/tags.txt"
+          printf '%s\n' "$SOURCE_SHA" > "$RUNNER_TEMP/source.sha"
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - name: Build OCI image archive
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          tags: local/service:build
+          outputs: type=oci,dest=${{ runner.temp }}/image.tar
+      - name: Smoke test dependency-backed readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker load --input "$RUNNER_TEMP/image.tar"
+          network=$(docker network create image-smoke)
+          # shellcheck disable=SC2329
+          cleanup() {
+            docker logs image-smoke >&2 || true
+            docker rm --force image-smoke smoke-postgres smoke-rabbitmq >/dev/null 2>&1 || true
+            docker network rm "$network" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker run --detach --name smoke-postgres --network "$network" \
+            --env POSTGRES_DB=service --env POSTGRES_USER=postgres --env POSTGRES_PASSWORD=postgres \
+            postgres:17.2-alpine
+          docker run --detach --name smoke-rabbitmq --network "$network" \
+            --env RABBITMQ_DEFAULT_USER=smoke --env RABBITMQ_DEFAULT_PASS=smoke \
+            rabbitmq:4.1-alpine
+          for _ in {1..30}; do
+            docker exec smoke-postgres pg_isready --username=postgres --dbname=service && break
+            sleep 1
+          done
+          docker exec smoke-postgres pg_isready --username=postgres --dbname=service
+          for _ in {1..30}; do
+            docker exec smoke-rabbitmq rabbitmq-diagnostics -q ping && break
+            sleep 1
+          done
+          docker exec smoke-rabbitmq rabbitmq-diagnostics -q ping
+          docker run --detach --name image-smoke --network "$network" --publish 127.0.0.1::8080 \
+            --env SERVICE_OTLP_ENDPOINT=http://127.0.0.1:4318 \
+            --env SERVICE_DATABASE_URL=postgres://postgres:postgres@smoke-postgres:5432/service \
+            --env SERVICE_RABBITMQ_URL=amqp://smoke:smoke@smoke-rabbitmq:5672/%2f \
+            local/service:build
+          service_port=$(docker port image-smoke 8080/tcp | sed -E 's/.*:([0-9]+)$/\1/')
+          for _ in {1..30}; do
+            if curl --fail --silent --show-error "http://127.0.0.1:$service_port/health/ready"; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Install pinned image security tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --output trivy.tar.gz \
+            https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz
+          curl --fail --location --retry 3 --output trivy.sha256sum \
+            https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_checksums.txt
+          grep '  trivy_0.76.2_Linux-64bit.tar.gz$' trivy.sha256sum | sha256sum --check --status
+          tar -xzf trivy.tar.gz trivy
+          install -m 0755 trivy "$RUNNER_TEMP/trivy"
+          curl --fail --location --retry 3 --output syft.tar.gz \
+            https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz
+          curl --fail --location --retry 3 --output syft.sha256sum \
+            https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_checksums.txt
+          grep '  syft_1.57.2_linux_amd64.tar.gz$' syft.sha256sum | sha256sum --check --status
+          tar -xzf syft.tar.gz syft
+          install -m 0755 syft "$RUNNER_TEMP/syft"
+      - name: Scan image and generate SBOM
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOCAL_IMAGE=local/service:build
+          "$RUNNER_TEMP/trivy" image --scanners vuln --format json --output "$RUNNER_TEMP/trivy-image.json" "$LOCAL_IMAGE"
+          jq -e 'all(.Results[]?.Vulnerabilities[]?; .Severity != "HIGH" and .Severity != "CRITICAL")' "$RUNNER_TEMP/trivy-image.json"
+          "$RUNNER_TEMP/syft" "$LOCAL_IMAGE" -o spdx-json="$RUNNER_TEMP/sbom.spdx.json"
+          docker image inspect --format '{{.Id}}' "$LOCAL_IMAGE" > "$RUNNER_TEMP/image.digest"
+          sha256sum "$RUNNER_TEMP/image.tar" > "$RUNNER_TEMP/image.tar.sha256"
+      - name: Upload verified image transfer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: image-transfer
+          path: |
+            ${{ runner.temp }}/image.tar
+            ${{ runner.temp }}/image.tar.sha256
+            ${{ runner.temp }}/image.digest
+            ${{ runner.temp }}/source.sha
+            ${{ runner.temp }}/tags.txt
+            ${{ runner.temp }}/trivy-image.json
+            ${{ runner.temp }}/sbom.spdx.json
+          if-no-files-found: error
+
+  publish:
+    name: Publish verified image
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # Needed only to push the verified image to GHCR.
+    steps:
+      - name: Download verified image transfer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: image-transfer
+          path: image-transfer
+      - name: Verify and load image transfer
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd image-transfer
+          sha256sum --check image.tar.sha256
+          docker load --input image.tar
+          expected_digest=$(<image.digest)
+          actual_digest=$(docker image inspect --format '{{.Id}}' local/service:build)
+          [[ $actual_digest == "$expected_digest" ]]
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - name: Publish verified image
+        id: registry
+        shell: bash
+        run: |
+          set -euo pipefail
+          REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}
+          SOURCE_SHA=$(<image-transfer/source.sha)
+          while IFS= read -r tag; do
+            docker tag local/service:build "$REGISTRY_IMAGE:$tag"
+            docker push "$REGISTRY_IMAGE:$tag"
+          done < image-transfer/tags.txt
+          digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$REGISTRY_IMAGE:sha-$SOURCE_SHA")
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Download quality evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: quality-evidence
+          path: quality
+      - name: Check out central evidence schema
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: feddericovonwernich/rust-service-workflows
+          ref: main
+          path: central
+          persist-credentials: false
+      - name: Add published image evidence
+        env:
+          REGISTRY_DIGEST: ${{ steps.registry.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $REGISTRY_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]
+          python3 -m pip install --disable-pip-version-check check-jsonschema==0.36.0
+          jq --arg digest "$REGISTRY_DIGEST" --arg sbom 'artifact://image-transfer/sbom.spdx.json' \
+            '.image = {digest: $digest, sbom_reference: $sbom}' \
+            quality/quality-evidence.json > quality/quality-evidence.updated.json
+          mv quality/quality-evidence.updated.json quality/quality-evidence.json
+          check-jsonschema --schemafile central/schemas/quality-evidence.schema.json quality/quality-evidence.json
+      - name: Upload published image evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: published-image-evidence
+          path: quality/quality-evidence.json
+          if-no-files-found: error

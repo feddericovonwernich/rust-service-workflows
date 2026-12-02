@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://feddericovonwernich.github.io/rust-service-workflows/schemas/quality-evidence.schema.json",
+  "title": "Quality gate evidence",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "success", "source", "checks", "security"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "success": {"type": "boolean"},
+    "failure": {"type": "string", "minLength": 1},
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "lockfile_sha256", "toolchain"],
+      "properties": {
+        "revision": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40,64}$"},
+        "lockfile_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "toolchain": {"type": ["string", "null"], "minLength": 1}
+      }
+    },
+    "checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "format": {"$ref": "#/$defs/reportedCheck"},
+        "cargo_check": {"$ref": "#/$defs/reportedCheck"},
+        "build": {"$ref": "#/$defs/reportedCheck"},
+        "clippy": {"$ref": "#/$defs/reportedCheck"},
+        "unit_tests": {"$ref": "#/$defs/reportedCheck"},
+        "integration": {"$ref": "#/$defs/reportedCheck"},
+        "contracts": {"$ref": "#/$defs/reportedCheck"},
+        "architecture": {"$ref": "#/$defs/reportedCheck"},
+        "coverage": {"$ref": "#/$defs/coverageCheck"},
+        "mutation": {"$ref": "#/$defs/mutationCheck"},
+        "dependency_policy": {"$ref": "#/$defs/reportedCheck"}
+      }
+    },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "filesystem": {"$ref": "#/$defs/securityCheck"}
+      }
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["digest", "sbom_reference"],
+      "properties": {
+        "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "sbom_reference": {"type": "string", "minLength": 1}
+      }
+    }
+  },
+  "$defs": {
+    "reportedCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "report"],
+      "properties": {
+        "status": {"const": "passed"},
+        "report": {"type": "string", "minLength": 1},
+        "line_percent": {"type": "number", "exclusiveMinimum": 80, "maximum": 100},
+        "score": {"type": "number", "minimum": 80, "maximum": 100}
+      }
+    },
+    "coverageCheck": {
+      "allOf": [
+        {"$ref": "#/$defs/reportedCheck"},
+        {"required": ["line_percent"], "properties": {"line_percent": {"type": "number", "exclusiveMinimum": 80, "maximum": 100}}}
+      ]
+    },
+    "mutationCheck": {
+      "allOf": [
+        {"$ref": "#/$defs/reportedCheck"},
+        {"required": ["score"], "properties": {"score": {"type": "number", "minimum": 80, "maximum": 100}}}
+      ]
+    },
+    "securityCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "report", "findings"],
+      "properties": {
+        "status": {"enum": ["passed", "failed"]},
+        "report": {"type": "string", "minLength": 1},
+        "findings": {"type": "object"}
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"success": {"const": true}}},
+      "then": {
+        "properties": {
+          "source": {
+            "properties": {
+              "revision": {"type": "string"},
+              "lockfile_sha256": {"type": "string"},
+              "toolchain": {"type": "string"}
+            }
+          },
+          "checks": {
+            "required": ["format", "cargo_check", "build", "clippy", "unit_tests", "integration", "contracts", "architecture", "coverage", "mutation", "dependency_policy"]
+          },
+          "security": {
+            "required": ["filesystem"],
+            "properties": {
+              "filesystem": {"properties": {"status": {"const": "passed"}}}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"success": {"const": false}}},
+      "then": {"required": ["failure"]}
+    }
+  ]
+}

@@ -1,0 +1,98 @@
+# Quality policy
+
+This versioned policy is consumed by the reusable quality workflow and the local pre-commit bootstrap. Commands run from the checked-out service repository. A missing pinned tool, configuration, report, exception record, or required command is a gate failure.
+
+## Toolchain and command pins
+
+The selected releases below were current stable releases on 2026-11-28 and are compatible with Rust 1.100.0. Install each Cargo tool with `cargo install --locked <crate>@<version>`; obtain the non-Cargo binaries from the linked release and verify its published checksum before use.
+
+| Tool | Exact version and primary source | Required invocation |
+| --- | --- | --- |
+| Rust toolchain (Cargo, rustfmt, Clippy, llvm-tools) | [1.100.0](https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/) | `rustup toolchain install 1.100.0 --profile minimal --component clippy --component rustfmt --component llvm-tools-preview`; use `cargo +1.100.0` for every Cargo command below. |
+| cargo-llvm-cov | [0.9.2](https://github.com/taiki-e/cargo-llvm-cov/releases/tag/v0.9.2) | `cargo +1.100.0 llvm-cov --workspace --all-features --locked --json --output-path target/llvm-cov/coverage.json`; fail unless the aggregate `data[0].totals.lines.percent` is strictly greater than 80%. |
+| cargo-mutants | [27.1.0](https://github.com/sourcefrog/cargo-mutants/releases/tag/v27.1.0) | `cargo +1.100.0 mutants --workspace --all-features --output target/cargo-mutants`; fail unless the production-crate mutation score is at least 80%. |
+| cargo-deny | [0.22.2](https://github.com/EmbarkStudios/cargo-deny/releases/tag/v0.22.2) | `cargo +1.100.0 deny --config <central-generated-config> check bans licenses sources`; the generated config starts from the checked-in central allowlist and adds only valid, unexpired exact package+SPDX exceptions. Caller `deny.toml` is never used. Its [advisory check](https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html) is intentionally excluded because it emits errors for every vulnerability advisory. |
+| Trivy | [0.76.2](https://github.com/aquasecurity/trivy/releases/tag/v0.76.2) | `trivy fs --scanners vuln --format json --output target/trivy-fs.json .` and `trivy image --scanners vuln --format json --output target/trivy-image.json <image-digest>`; each unfiltered JSON report retains all dependency or image vulnerability severities. |
+| jq | [1.8.2](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) | `jq -e 'all(.Results[]?.Vulnerabilities[]?; .Severity != "HIGH" and .Severity != "CRITICAL")' target/trivy-fs.json` and the same command for `target/trivy-image.json`; only HIGH/CRITICAL findings fail. |
+| check-jsonschema | [0.36.0](https://github.com/python-jsonschema/check-jsonschema/releases/tag/0.36.0) | Install with `python3 -m pip install check-jsonschema==0.36.0`; validate evidence with `check-jsonschema --schemafile schemas/quality-evidence.schema.json <evidence.json>`. A missing or non-matching validator fails the gate. |
+| Syft | [1.57.2](https://github.com/anchore/syft/releases/tag/v1.57.2) | `syft <image-digest> -o spdx-json=target/sbom.spdx.json`; retain the SBOM with the image digest and source revision. |
+| actionlint | [1.7.12](https://github.com/rhysd/actionlint/releases/tag/v1.7.12) | `actionlint -color`; any workflow lint failure fails central CI. |
+| ShellCheck | [0.11.0](https://github.com/koalaman/shellcheck/releases/tag/v0.11.0) | `shellcheck --external-sources --shell=bash scripts/quality-gate scripts/image-tags tests/quality-gate.sh tests/image-tags.sh`; any shell lint failure fails central CI. |
+| zizmor | [1.33.1](https://github.com/zizmorcore/zizmor/releases/tag/v1.33.1) | `zizmor --pedantic .github/workflows`; any workflow security finding fails central CI. |
+
+Trivy's unfiltered JSON reports are required evidence for all dependency and image vulnerability severities. The pinned jq predicate is the sole severity gate: it fails only when either report contains HIGH or CRITICAL vulnerabilities; UNKNOWN, LOW, and MEDIUM findings remain reported and do not fail the gate.
+
+The baseline Rust commands are `cargo +1.100.0 fmt --all -- --check`, `cargo +1.100.0 check --locked`, `cargo +1.100.0 build --locked --release`, `cargo +1.100.0 clippy --all-targets --locked -- -D warnings`, and `cargo +1.100.0 test --locked`.
+
+## Service check-report contract
+
+Each service-specific command is required. `quality-integration` validates that the successful central `cargo test --locked` output includes non-empty passing Testcontainers targets without rerunning tests; `quality-contracts` runs the service's schema-compatibility tools; `quality-architecture` runs the service's architecture analyzer.
+
+- `scripts/quality-integration` writes `target/quality/integration.json`.
+- `scripts/quality-contracts` writes `target/quality/contracts.json`.
+- `scripts/quality-architecture` writes `target/quality/architecture.json`.
+
+Each JSON report must be an object with `status: "passed"`, a non-empty `summary`, and a non-empty `artifacts` array of relative paths. Every listed artifact must be a non-empty file inside the service checkout and cannot be the JSON report itself. A status-only report is invalid.
+
+## GitHub Action pins
+
+Workflow YAML must use these full commit SHAs, never a tag or branch. The parenthesized tag is informational and the linked tag is the primary source for the pin.
+
+| Action | Full commit SHA (tag) | Use |
+| --- | --- | --- |
+| [`actions/checkout`](https://github.com/actions/checkout/tree/v6) | `d23441a48e516b6c34aea4fa41551a30e30af803` (`v6`) | Check out central or caller source. |
+| [`actions/upload-artifact`](https://github.com/actions/upload-artifact/tree/v7) | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` (`v7`) | Upload quality evidence and verified image transfer artifacts. |
+| [`actions/download-artifact`](https://github.com/actions/download-artifact/tree/v8) | `9000827ccba6bdab643e8b6fd33ac0654aef8333` (`v8`) | Retrieve evidence and verified image transfer artifacts. |
+| [`docker/setup-buildx-action`](https://github.com/docker/setup-buildx-action/tree/v4) | `f87e5991a6d7451dcb8d9637bfbc97413f497069` (`v4`) | Configure the OCI builder. |
+| [`docker/login-action`](https://github.com/docker/login-action/tree/v4) | `8aa5831fb8d48d8f76594c7ddde61ae58019f550` (`v4`) | Authenticate only in the final publication job. |
+| [`docker/build-push-action`](https://github.com/docker/build-push-action/tree/v7) | `c3c9e263c25d99ce0380d002d59b67737d91b0dc` (`v7`) | Build, export, and publish the verified OCI image. |
+
+## Required checks
+
+- `cargo fmt --all -- --check`
+- `cargo check --locked`
+- `cargo build --locked --release`
+- `cargo clippy --all-targets --locked -- -D warnings`
+- `cargo test --locked`
+- Line coverage over production Rust code: strictly greater than 80%.
+- Mutation score for production crates: at least 80%.
+- PostgreSQL and RabbitMQ integration tests using Testcontainers, including duplicate delivery, recovery, dead-letter, and redrive paths.
+- OpenAPI and Protobuf schema validation plus backward-compatibility checks.
+- Hexagonal/DDD dependency-boundary analysis; violations and analyzer failures fail the gate.
+- Dependency advisory and image scans; HIGH/CRITICAL findings fail, lower severities are reported.
+- SBOM and machine-readable evidence keyed by source revision and, for images, image digest.
+
+## Exception evidence
+
+An exception is one JSON object in the service repository's `.quality-exceptions.json` array. Every record must contain non-empty `package_or_component`, `license_or_advisory_id`, `reason`, `approving_owner`, `compensating_controls`, and `expiry` fields; `expiry` is an ISO 8601 `YYYY-MM-DD` date. Use `not applicable` for `compensating_controls` only when no relevant control exists. The central PR workflow requires an APPROVED review of the current PR head by the repository owner whenever `.quality-exceptions.json` changes, and each record's `approving_owner` must match that reviewer. Ordinary code PRs require no human approval. The local pre-commit validates schema and expiry but cannot verify GitHub review state. Exceptions remain alongside findings rather than silently suppressing them.
+
+## License policy
+
+Allow MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, and Unicode-3.0. Block unknown and strong-copyleft licenses unless an explicit exception defined above is approved and unexpired.
+
+## Required central status checks
+
+Configure the external GitHub `main` ruleset to require exactly these stable check names from the central repository:
+
+- `central-ci / shell`
+- `central-ci / quality-gate`
+- `central-ci / workflow-security`
+
+## Workflow permissions and publication
+
+- Pull-request quality uses `contents: read` and `pull-requests: read` to verify exception approvals; it never has package-write permission. Service `main` must require PRs and the central quality check, with direct/force pushes disabled; no human approval is required for ordinary code changes.
+- Only the final image publication job receives `packages: write`.
+- Main image tags: `main`, `sha-<full-sha>`.
+- Selected-branch dispatch tags: `branch-<slug>-<full-sha>`, `sha-<full-sha>`; never publish `main` from a branch dispatch.
+- Branch slug: lowercase; replace runs outside `[a-z0-9_.-]` with `-`; trim hyphens; truncate to 50 characters.
+- Branch-dispatch artifacts are unreviewed development builds, not releases.
+
+## Governance
+
+As of 2026-12-01, repository ruleset `28484672` (`Protect main with central CI`) is active for `refs/heads/main`. It requires PRs and the three checks listed under “Required central status checks,” has zero required approvals and no bypass actors, and blocks non-fast-forward updates; strict up-to-date checks are disabled. GitHub's ruleset and branch-rules APIs confirmed the live configuration.
+
+Central self-checks remain mutable alongside workflow code; this residual risk is accepted. CI includes static workflow/security analysis and fixture tests. `bash tests/quality-gate.sh` passed with test-tool shims and the real evidence schema; this verifies gate behavior, not a GitHub Actions workflow run. A real caller-fixture workflow run is deferred until `rust-service-template` contains a service caller.
+
+## Central CI
+
+Central CI syntax-checks and ShellChecks the gate and every shell fixture; it runs each root fixture test, validates the evidence schema, and runs pinned actionlint and zizmor. The reusable quality workflow checks out caller and central repositories separately, runs the central gate, uploads its evidence, and checks exception approval only for caller pull requests that change `.quality-exceptions.json`. The reusable publisher derives the caller event, ref, and SHA from GitHub context, accepts only `push` to `main` or `workflow_dispatch` on a branch, reruns quality, builds against temporary PostgreSQL and RabbitMQ dependencies, checks `/health/ready`, verifies the OCI archive checksum and loaded digest before publishing, retains full image Trivy findings and the SBOM, queries the published GHCR manifest digest, then validates evidence containing that digest and the SBOM artifact reference.

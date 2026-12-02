@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  printf 'usage: %s <owner/repository> <pr-number> <service-checkout>\n' "${0##*/}" >&2
+  exit 1
+}
+
+fail() {
+  printf 'exception review check failed: %s\n' "$1" >&2
+  exit 1
+}
+
+[[ $# == 3 ]] || usage
+repository=$1
+pr_number=$2
+checkout=$3
+[[ $repository =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || usage
+[[ $pr_number =~ ^[1-9][0-9]*$ && -d $checkout ]] || usage
+command -v gh >/dev/null 2>&1 || fail missing-gh
+command -v jq >/dev/null 2>&1 || fail missing-jq
+
+files=$(gh api --paginate "repos/$repository/pulls/$pr_number/files" 2>/dev/null) || fail changed-files-api
+printf '%s\n' "$files" | jq -s -e '
+  length > 0 and
+  all(.[]; type == "array") and
+  all(.[][]; type == "object" and (.filename | type == "string"))
+' >/dev/null 2>&1 || fail changed-files-data
+printf '%s\n' "$files" | jq -s -e 'any(.[][]; .filename == ".quality-exceptions.json")' >/dev/null 2>&1 || exit 0
+
+owner_json=$(gh api "repos/$repository" 2>/dev/null) || fail repository-api
+owner=$(printf '%s\n' "$owner_json" | jq -er '.owner.login | strings | select(length > 0)' 2>/dev/null) || fail repository-owner
+head_json=$(gh api "repos/$repository/pulls/$pr_number" 2>/dev/null) || fail pull-request-api
+head=$(printf '%s\n' "$head_json" | jq -er '.head.sha | strings | select(test("^[0-9A-Fa-f]{40}$"))' 2>/dev/null) || fail pull-request-head
+reviews=$(gh api --paginate "repos/$repository/pulls/$pr_number/reviews" 2>/dev/null) || fail reviews-api
+printf '%s\n' "$reviews" | jq -s -e --arg owner "$owner" --arg head "$head" '
+  all(.[]; type == "array") and
+  ([.[][] | select(
+    type == "object" and .commit_id == $head and (.user.login | strings) == $owner
+  )] | last | .state == "APPROVED")
+' >/dev/null 2>&1 || fail owner-approval
+jq -e --arg owner "$owner" '
+  type == "array" and
+  all(.[]; type == "object" and (.approving_owner | type == "string" and . == $owner))
+' "$checkout/.quality-exceptions.json" >/dev/null 2>&1 || fail exception-owners
