@@ -80,6 +80,7 @@ jobs:
           set -euo pipefail
           docker load --input "$RUNNER_TEMP/image.tar"
           network=$(docker network create image-smoke)
+          # shellcheck disable=SC2329
           cleanup() {
             docker logs image-smoke >&2 || true
             docker rm --force image-smoke smoke-postgres smoke-rabbitmq >/dev/null 2>&1 || true
