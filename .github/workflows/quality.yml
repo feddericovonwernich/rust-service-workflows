@@ -49,10 +49,28 @@ jobs:
           cargo install --locked --root "$RUNNER_TEMP/cargo-tools" cargo-llvm-cov@0.9.2
           cargo install --locked --root "$RUNNER_TEMP/cargo-tools" cargo-mutants@27.1.0
           cargo install --locked --root "$RUNNER_TEMP/cargo-tools" cargo-deny@0.22.2
+          cargo install --locked --root "$RUNNER_TEMP/cargo-tools" arch-lint-cli@0.11.0
           echo "$RUNNER_TEMP/cargo-tools/bin" >> "$GITHUB_PATH"
           PATH="$RUNNER_TEMP/cargo-tools/bin:$PATH" cargo +1.100.0 llvm-cov --version | grep -F 'cargo-llvm-cov 0.9.2'
           PATH="$RUNNER_TEMP/cargo-tools/bin:$PATH" cargo +1.100.0 mutants --version | grep -F 'cargo-mutants 27.1.0'
           PATH="$RUNNER_TEMP/cargo-tools/bin:$PATH" cargo +1.100.0 deny --version | grep -F 'cargo-deny 0.22.2'
+          PATH="$RUNNER_TEMP/cargo-tools/bin:$PATH" arch-lint --version | grep -Fx 'arch-lint 0.11.0'
+          curl --fail --location --retry 3 --output buf-Linux-x86_64.tar.gz \
+            https://github.com/bufbuild/buf/releases/download/v1.75.0/buf-Linux-x86_64.tar.gz
+          curl --fail --location --retry 3 --output buf-sha256.txt \
+            https://github.com/bufbuild/buf/releases/download/v1.75.0/sha256.txt
+          grep '  buf-Linux-x86_64.tar.gz$' buf-sha256.txt | sha256sum --check --status
+          tar -xzf buf-Linux-x86_64.tar.gz buf/bin/buf
+          install -m 0755 buf/bin/buf "$RUNNER_TEMP/buf"
+          "$RUNNER_TEMP/buf" --version | grep -Fx '1.75.0'
+          curl --fail --location --retry 3 --output oasdiff_1.41.0_linux_amd64.tar.gz \
+            https://github.com/oasdiff/oasdiff/releases/download/v1.41.0/oasdiff_1.41.0_linux_amd64.tar.gz
+          curl --fail --location --retry 3 --output oasdiff-checksums.txt \
+            https://github.com/oasdiff/oasdiff/releases/download/v1.41.0/checksums.txt
+          grep '  oasdiff_1.41.0_linux_amd64.tar.gz$' oasdiff-checksums.txt | sha256sum --check --status
+          tar -xzf oasdiff_1.41.0_linux_amd64.tar.gz oasdiff
+          install -m 0755 oasdiff "$RUNNER_TEMP/oasdiff"
+          "$RUNNER_TEMP/oasdiff" --version | grep -F '1.41.0'
           curl --fail --location --retry 3 --output trivy.tar.gz \
             https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz
           curl --fail --location --retry 3 --output trivy.sha256sum \

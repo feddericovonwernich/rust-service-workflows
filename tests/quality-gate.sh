@@ -52,7 +52,7 @@ case ${1-} in
     if [[ ${2-} == --version ]]; then
       printf 'cargo-llvm-cov 0.9.2\n'
     else
-      mkdir -p target/llvm-cov
+      [[ -d target/llvm-cov ]] || exit 1
       if [[ ${COVERAGE_OVER_MAX-} == 1 ]]; then
         printf '%s\n' '{"data":[{"totals":{"lines":{"percent":101.0}}}]}' > target/llvm-cov/coverage.json
       elif [[ ${COVERAGE_NESTED_MAX-} == 1 ]]; then
