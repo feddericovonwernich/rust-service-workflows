@@ -34,12 +34,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 --output jq \
+          curl --fail --location --retry 3 --output jq-linux-amd64 \
             https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64
           curl --fail --location --retry 3 --output jq.sha256sum \
             https://github.com/jqlang/jq/releases/download/jq-1.8.2/sha256sum.txt
           grep '  jq-linux-amd64$' jq.sha256sum | sha256sum --check --status
-          install -m 0755 jq "$RUNNER_TEMP/jq"
+          install -m 0755 jq-linux-amd64 "$RUNNER_TEMP/jq"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/jq" --version | grep -Fx 'jq-1.8.2'
           python3 -m pip install --disable-pip-version-check check-jsonschema==0.36.0
