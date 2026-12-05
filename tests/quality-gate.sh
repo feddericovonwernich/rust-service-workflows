@@ -48,6 +48,11 @@ case ${1-} in
   --version)
     printf 'cargo 1.100.0\n'
     ;;
+  metadata)
+    if [[ ${METADATA_MALFORMED-} == 1 ]]; then printf '{}\n'; else
+      printf '{"resolve":{"root":"root-id"},"packages":[{"id":"root-id","name":"fixture","version":"0.1.0","manifest_path":"%s/Cargo.toml","publish":%s,"license":null,"license_file":null}]}\n' "$PWD" "${ROOT_PUBLISH-[]}"
+    fi
+    ;;
   llvm-cov)
     if [[ ${2-} == --version ]]; then
       printf 'cargo-llvm-cov 0.9.2\n'
@@ -80,16 +85,22 @@ case ${1-} in
         shift
       fi
     done
-    if [[ -n ${LICENSE_FINDING-} ]]; then
-      if [[ -n $config && -f $config ]] &&
-        { grep -Fqx "allow = [\"$LICENSE_FINDING\"]" "$config" ||
-          grep -Fq "allow = [\"$LICENSE_FINDING\"], name = \"${LICENSE_PACKAGE-}\"" "$config"; }; then
-        exit 0
-      fi
-      [[ -z $config && -f deny.toml ]] && exit 0
+    [[ -z $config || -f $config ]] || exit 1
+    if [[ ${DENY_MALFORMED-} == 1 ]]; then printf '{\n' >&2; exit 1; fi
+    if [[ -n ${LICENSE_FINDING-} ]] &&
+       ! grep -Fq "name = \"${LICENSE_PACKAGE-}\", allow = [\"$LICENSE_FINDING\"]" "$config" &&
+       ! grep -Fq "allow = [\"$LICENSE_FINDING\"], name = \"${LICENSE_PACKAGE-}\"" "$config"; then
+      printf '%s\n' '{"type":"diagnostic","fields":{"severity":"error","code":"rejected"}}' '{"type":"summary","fields":{"bans":{"errors":0},"licenses":{"errors":1},"sources":{"errors":0}}}' >&2
       exit 1
     fi
-    [[ -z $config || -f $config ]] || exit 1
+    if [[ ${UNLICENSED-} == 1 ]]; then
+      printf '%s\n' "{\"type\":\"diagnostic\",\"fields\":{\"severity\":\"error\",\"code\":\"unlicensed\",\"graphs\":[{\"Krate\":{\"name\":\"${UNLICENSED_NAME-fixture}\",\"version\":\"0.1.0\"}}]}}" '{"type":"summary","fields":{"bans":{"errors":0},"licenses":{"errors":1},"sources":{"errors":0}}}' >&2
+      if [[ ${DENY_EXTRA_ERROR-} == 1 ]]; then
+        printf '%s\n' '{"type":"diagnostic","fields":{"severity":"error","code":"rejected"}}' >&2
+      fi
+      exit "${DENY_STATUS-4}"
+    fi
+    printf '%s\n' '{"type":"summary","fields":{"bans":{"errors":0},"licenses":{"errors":0},"sources":{"errors":0}}}' >&2
     ;;
   check)
     if [[ ${FAIL_CARGO_CHECK-} == 1 ]]; then
@@ -245,6 +256,25 @@ printf '%s\n' '[licenses]' 'allow = ["GPL-3.0-only"]' > "$service/deny.toml"
 evidence="$TMP/widened-license.json"
 expect_failure run_gate "$tools" "$service" "$evidence" LICENSE_FINDING=GPL-3.0-only LICENSE_PACKAGE=bad-license
 assert_failure_evidence "$evidence"
+
+service=$(setup_service private-root)
+run_gate "$tools" "$service" "$TMP/private-root.json" UNLICENSED=1
+for scenario in dependency publishable malformed-metadata malformed-deny extra-error abnormal-status; do
+  service=$(setup_service "$scenario")
+  case $scenario in
+    dependency) args=(UNLICENSED=1 UNLICENSED_NAME=dependency) ;;
+    publishable) args=(UNLICENSED=1 ROOT_PUBLISH=null) ;;
+    malformed-metadata) args=(UNLICENSED=1 METADATA_MALFORMED=1) ;;
+    malformed-deny) args=(DENY_MALFORMED=1) ;;
+    extra-error) args=(UNLICENSED=1 DENY_EXTRA_ERROR=1) ;;
+    abnormal-status) args=(UNLICENSED=1 DENY_STATUS=1) ;;
+  esac
+  expect_failure run_gate "$tools" "$service" "$TMP/$scenario.json" "${args[@]}"
+done
+service=$(setup_service cdla-allowed)
+run_gate "$tools" "$service" "$TMP/cdla-allowed.json" LICENSE_FINDING=CDLA-Permissive-2.0 LICENSE_PACKAGE=webpki-root-certs
+service=$(setup_service cdla-denied)
+expect_failure run_gate "$tools" "$service" "$TMP/cdla-denied.json" LICENSE_FINDING=CDLA-Permissive-2.0 LICENSE_PACKAGE=other
 
 service=$(setup_service exact-license-exception)
 printf '%s\n' '[{"package_or_component":"bad-license","license_or_advisory_id":"GPL-3.0-only","reason":"fixture","approving_owner":"owner","compensating_controls":"not applicable","expiry":"2999-01-01"}]' > "$service/.quality-exceptions.json"

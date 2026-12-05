@@ -124,13 +124,57 @@ write_deny_config() {
   [[ -f $DENY_CONFIG ]] || fail 'missing-license-policy'
   if [[ -e $exceptions ]]; then
     jq -r --rawfile base "$DENY_CONFIG" '
-      $base + "\nexceptions = [" +
       ([.[] | "{ allow = " + ([.license_or_advisory_id] | @json) +
-       ", name = " + (.package_or_component | @json) + " }"] | join(", ")) + "]\n"
+       ", name = " + (.package_or_component | @json) + " }"] | join(", ")) as $extra |
+      $base | sub("exceptions = \\["; "exceptions = [" + $extra + (if $extra == "" then "" else ", " end))
     ' "$exceptions" > "$output" || fail 'license-policy-write'
   else
     jq -nr --rawfile base "$DENY_CONFIG" '$base' > "$output" || fail 'license-policy-write'
   fi
+}
+
+dependency_policy() {
+  local config=$1 diagnostics="$SERVICE/target/quality/dependency_policy.jsonl" metadata root status
+  local -a pipeline
+  cargo +1.100.0 deny --locked --format json --config "$config" check bans licenses sources 2>&1 | tee "$diagnostics"
+  pipeline=("${PIPESTATUS[@]}")
+  status=${pipeline[0]}
+  (( pipeline[1] == 0 )) || return 1
+  if (( status != 0 )); then
+    (( status == 4 )) || return 1
+    metadata=$(cargo +1.100.0 metadata --locked --format-version 1 2>/dev/null) || return 1
+    root=$(jq -ce --arg manifest "$(realpath -e "$SERVICE/Cargo.toml")" '
+      . as $m | .resolve.root as $id |
+      select(($id | type) == "string" and (.packages | type) == "array") |
+      [.packages[] | select(.id == $id and .manifest_path == $manifest and has("publish") and .publish == [] and has("license") and .license == null and has("license_file") and .license_file == null)] |
+      select(length == 1) | .[0] |
+      select((.name | type) == "string" and (.version | type) == "string") |
+      . as $root |
+      select([$m.packages[] | select(.name == $root.name and .version == $root.version)] | length == 1) |
+      {name, version}
+    ' <<< "$metadata") || return 1
+  else
+    root=null
+  fi
+  jq -se --argjson status "$status" --argjson root "$root" '
+    length > 0 and all(.[]; type == "object" and
+      ((.type == "diagnostic" and (.fields.severity | IN("error", "warning", "note", "help"))) or
+       (.type == "log" and (.fields.level | IN("ERROR", "WARN", "INFO", "DEBUG", "TRACE"))) or
+       .type == "summary")) and
+    ([.[] | select(.type == "summary")] | length == 1) and
+    ([.[] | select(.type == "log" and .fields.level == "ERROR")] | length == 0) and
+    (([.[] | select(.type == "diagnostic" and .fields.severity == "error")]) as $errors |
+     ([.[] | select(.type == "summary")][0].fields) as $summary |
+     ($summary.bans.errors == 0 and $summary.sources.errors == 0) and
+     (if $status == 0 then
+        $summary.licenses.errors == 0 and ($errors | length == 0)
+      else
+        $status == 4 and $summary.licenses.errors == 1 and ($errors | length == 1) and
+        ($errors[0].fields | .code == "unlicensed" and
+          (.graphs | type == "array" and length == 1) and
+          .graphs[0].Krate.name == $root.name and .graphs[0].Krate.version == $root.version)
+      end))
+  ' "$diagnostics" >/dev/null 2>&1
 }
 
 
@@ -188,7 +232,7 @@ coverage=$(jq -er '.data | if type == "array" and length == 1 then .[0].totals.l
 jq -en --argjson coverage "$coverage" '$coverage > 80' >/dev/null || fail 'coverage-threshold'
 deny_config="$SERVICE/target/quality/deny.toml"
 write_deny_config "$deny_config"
-run_check dependency_policy cargo +1.100.0 deny --config "$deny_config" check bans licenses sources
+run_check dependency_policy dependency_policy "$deny_config"
 run_check filesystem_scan trivy fs --scanners vuln --format json --output target/trivy-fs.json .
 trivy_report="$SERVICE/target/trivy-fs.json"
 [[ -f $trivy_report ]] || fail 'missing-report:filesystem-scan'
