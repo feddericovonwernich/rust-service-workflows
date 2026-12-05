@@ -43,6 +43,15 @@ args=(run --rm --network host --user "$(id -u):$(id -g)" --group-add "$socket_gr
   -v "$socket:$socket")
 # The gate builds several profiles; omit debug symbols and incremental artifacts to fit CI disks.
 if [[ $mode == gate ]]; then
+  sccache_root="$(dirname "$cache_root")/sccache"
+  mkdir -p "$sccache_root"
+  # ponytail: 512 MiB caps runner disk use; raise it if measured hit rates justify the space.
+  args+=(-v "$sccache_root:/sccache-cache"
+    -e RUSTC_WRAPPER=/usr/local/bin/sccache -e SCCACHE_DIR=/sccache-cache
+    -e SCCACHE_SERVER_UDS=/tmp/sccache.sock -e SCCACHE_CACHE_SIZE=512M)
+  if [[ ${SCCACHE_RECACHE:-} == 1 ]]; then
+    args+=(-e SCCACHE_RECACHE=1)
+  fi
   args+=(-e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_PROFILE_TEST_DEBUG=0)
 fi
 if [[ -n ${QUALITY_SOURCE_REVISION:-} ]]; then
@@ -61,4 +70,5 @@ fi
 if [[ $mode == exec ]]; then
   exec docker "${args[@]}" --workdir "$service" "$image" "$@"
 fi
-exec docker "${args[@]}" "$image" "$central/scripts/quality-gate" "$service" "$evidence"
+# ponytail: serialize local gates sharing one cache; use separate caches if parallel gates matter.
+exec flock "$sccache_root.lock" docker "${args[@]}" "$image" bash -c 'trap "sccache --stop-server || true" EXIT; "$@"' _ "$central/scripts/quality-gate" "$service" "$evidence"

@@ -14,6 +14,12 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 cat > "$TMP/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ -n ${LOCK_CHECK_DIR:-} ]]; then
+  mkdir "$LOCK_CHECK_DIR/active" || exit 99
+  sleep 1
+  rmdir "$LOCK_CHECK_DIR/active"
+  exit 0
+fi
 printf '%s\n' "$@" > "$DOCKER_ARGS"
 printf 'gate output\n'
 printf 'gate evidence\n' > "$TEST_EVIDENCE"
@@ -58,6 +64,11 @@ DOCKER_STATUS=42 "$central/scripts/run-quality" "$service" "$evidence" >/dev/nul
 status=$?
 set -e
 [[ $status == 42 ]] || fail 'gate status not propagated'
+mkdir "$TMP/lock-check"
+LOCK_CHECK_DIR="$TMP/lock-check" "$central/scripts/run-quality" "$service" "$evidence" >/dev/null & first=$!
+LOCK_CHECK_DIR="$TMP/lock-check" "$central/scripts/run-quality" "$service" "$evidence" >/dev/null & second=$!
+wait "$first" || fail 'first concurrent gate failed'
+wait "$second" || fail 'quality gates sharing a cache overlapped'
 "$central/scripts/run-quality" --exec "$service" "$TMP/reports" -- printf '%s\n' 'argument with spaces' >/dev/null
 grep -Fxq 'argument with spaces' "$DOCKER_ARGS" || fail 'exec arguments not preserved'
 grep -Fxq "$service" "$DOCKER_ARGS" || fail 'exec working directory missing'
