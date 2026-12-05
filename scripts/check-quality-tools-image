@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+image=${1:?usage: check-quality-tools-image IMAGE}
+
+docker run --rm --user 12345:12345 \
+  --env HOME=/tmp --env CARGO_HOME=/tmp/cargo \
+  "$image" bash -euo pipefail -c '
+    check() {
+      local expected=$1
+      shift
+      local output
+      output=$("$@")
+      printf "%s\n" "$output"
+      grep -Eq "$expected" <<<"$output"
+    }
+    check "^rustc 1\.100\.0( |$)" rustc +1.100.0 --version
+    check "^cargo 1\.100\.0( |$)" cargo +1.100.0 --version
+    check "^rustfmt 1\\.11\\.0-stable( |$)" cargo +1.100.0 fmt --version
+    rustup component list --toolchain 1.100.0 --installed | grep -Ex "rustfmt(-[^ ]+)?"
+    check "^clippy 0\.1\.100( |$)" cargo +1.100.0 clippy --version
+    test -x "$(rustc +1.100.0 --print sysroot)/lib/rustlib/$(rustc +1.100.0 -vV | awk "/^host:/ {print \$2}")/bin/llvm-cov"
+    check "^cargo-llvm-cov 0\.9\.2$" cargo +1.100.0 llvm-cov --version
+    check "^cargo-deny 0\.22\.2$" cargo +1.100.0 deny --version
+    check "^arch-lint 0\.11\.0$" arch-lint --version
+    check "^cargo generate-generate 0\\.26\\.0$" cargo +1.100.0 generate --version
+    check "^1\\.76\\.0$" buf --version
+    check "(^|[[:space:]])1\\.41\\.0$" oasdiff --version
+    check "^Version: 0\\.76\\.2$" trivy --version
+    check "^jq-1\\.8\\.2$" jq --version
+    check "^check-jsonschema, version 0\\.36\\.0$" check-jsonschema --version
+  '
