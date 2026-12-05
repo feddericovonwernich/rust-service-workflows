@@ -25,5 +25,8 @@ grep -Fq "if: \${{ inputs.generate-template }}" "$QUALITY"
 grep -Fq 'cargo +1.100.0 generate' "$QUALITY"
 grep -Fq 'cargo generate 0.26.0' "$QUALITY"
 grep -Fq "QUALITY_SOURCE_REVISION=\$GITHUB_SHA" "$QUALITY"
+grep -Fq 'quality-diagnostics' "$QUALITY"
+grep -Fq 'evidence/quality-logs' "$QUALITY"
+grep -Fq 'target/quality' "$QUALITY"
 
 printf 'CI tool release assets passed\n'

@@ -63,9 +63,18 @@ require_version() {
 }
 
 run_check() {
-  local name=$1
+  local name=$1 started status log
   shift
-  (cd "$SERVICE" && "$@") > "$SERVICE/target/quality/$name.log" 2>&1 || fail "check-failed:$name"
+  started=$SECONDS
+  log="$SERVICE/target/quality/$name.log"
+  printf '[quality-gate] starting %s\n' "$name"
+  if (cd "$SERVICE" && "$@") 2>&1 | tee "$log"; then
+    printf '[quality-gate] passed %s (%ss)\n' "$name" "$((SECONDS - started))"
+  else
+    status=$?
+    printf '[quality-gate] failed %s (%ss, exit %s)\n' "$name" "$((SECONDS - started))" "$status" >&2
+    fail "check-failed:$name"
+  fi
 }
 
 require_report() {
