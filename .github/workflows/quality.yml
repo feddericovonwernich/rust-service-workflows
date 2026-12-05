@@ -89,24 +89,29 @@ jobs:
         run: |
           set -euo pipefail
           cargo +1.100.0 install --locked --root "$RUNNER_TEMP/cargo-tools" cargo-generate@0.26.0
-          "$RUNNER_TEMP/cargo-tools/bin/cargo-generate" --version | grep -F 'cargo-generate 0.26.0'
+          "$RUNNER_TEMP/cargo-tools/bin/cargo-generate" --version | grep -F 'cargo generate 0.26.0'
       - name: Run template packaging checks
         if: ${{ inputs.generate-template }}
         working-directory: service
+        env:
+          USER: template-ci
         shell: bash
         run: bash tests/template-packaging.sh
       - name: Generate service for quality gate
         if: ${{ inputs.generate-template }}
+        env:
+          USER: template-ci
         shell: bash
         run: |
           set -euo pipefail
-          destination="$GITHUB_WORKSPACE/service/target/quality-generated"
+          destination="$RUNNER_TEMP/quality-generated"
           mkdir -p "$destination"
           cargo +1.100.0 generate --path "$GITHUB_WORKSPACE/service" --destination "$destination" --name quality-check \
             --define service_name=quality-check \
             --define service_slug=quality-check \
             --define repository_owner="$GITHUB_REPOSITORY_OWNER"
           echo "QUALITY_SERVICE=$destination/quality-check" >> "$GITHUB_ENV"
+          echo "QUALITY_SOURCE_REVISION=$GITHUB_SHA" >> "$GITHUB_ENV"
       - name: Select caller service for quality gate
         if: ${{ !inputs.generate-template }}
         shell: bash
