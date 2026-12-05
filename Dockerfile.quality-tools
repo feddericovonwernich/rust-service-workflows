@@ -42,3 +42,11 @@ RUN set -eux; \
     install -m 0755 trivy /usr/local/bin/trivy; \
     rm -rf jq-linux-amd64 jq.sha256sum buf-Linux-x86_64.tar.gz buf-sha256.txt buf oasdiff_1.41.0_linux_amd64.tar.gz oasdiff-checksums.txt oasdiff trivy_0.76.2_Linux-64bit.tar.gz trivy.sha256sum trivy
 
+RUN set -eux; \
+    cd /tmp; \
+    curl --fail --location --retry 3 --output sccache.tar.gz https://github.com/mozilla/sccache/releases/download/v0.21.0/sccache-v0.21.0-x86_64-unknown-linux-musl.tar.gz; \
+    echo '178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80  sccache.tar.gz' | sha256sum --check --status; \
+    tar -xzf sccache.tar.gz sccache-v0.21.0-x86_64-unknown-linux-musl/sccache; \
+    install -m 0755 sccache-v0.21.0-x86_64-unknown-linux-musl/sccache /usr/local/bin/sccache; \
+    rm -rf sccache.tar.gz sccache-v0.21.0-x86_64-unknown-linux-musl
+
