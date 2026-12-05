@@ -101,7 +101,7 @@
             }
           },
           "checks": {
-            "required": ["format", "cargo_check", "build", "clippy", "unit_tests", "integration", "contracts", "architecture", "coverage", "mutation", "dependency_policy"]
+            "required": ["format", "cargo_check", "build", "clippy", "unit_tests", "integration", "contracts", "architecture", "coverage", "dependency_policy"]
           },
           "security": {
             "required": ["filesystem"],

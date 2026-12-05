@@ -1,0 +1,57 @@
+name: mutation
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    name: mutation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out caller service revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: service
+          persist-credentials: false
+      - name: Check out central mutation gate
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: feddericovonwernich/rust-service-workflows
+          ref: main
+          path: central
+          persist-credentials: false
+      - name: Install pinned mutation tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --output jq-linux-amd64 \
+            https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64
+          curl --fail --location --retry 3 --output jq.sha256sum \
+            https://github.com/jqlang/jq/releases/download/jq-1.8.2/sha256sum.txt
+          grep '  jq-linux-amd64$' jq.sha256sum | sha256sum --check --status
+          install -m 0755 jq-linux-amd64 "$RUNNER_TEMP/jq"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/jq" --version | grep -Fx 'jq-1.8.2'
+          rustup toolchain install 1.100.0 --profile minimal
+          cargo +1.100.0 --version | grep -Fx 'cargo 1.100.0'
+          rustc +1.100.0 --version | grep -Fx 'rustc 1.100.0'
+          cargo +1.100.0 install --locked --root "$RUNNER_TEMP/cargo-tools" cargo-mutants@27.1.0
+          echo "$RUNNER_TEMP/cargo-tools/bin" >> "$GITHUB_PATH"
+          PATH="$RUNNER_TEMP/cargo-tools/bin:$PATH" cargo +1.100.0 mutants --version | grep -Fx 'cargo-mutants 27.1.0'
+      - name: Run mutation gate
+        working-directory: central
+        shell: bash
+        run: scripts/mutation-gate "$GITHUB_WORKSPACE/service"
+      - name: Upload mutation artifacts
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mutation-outcomes
+          path: |
+            service/target/cargo-mutants/
+            service/target/quality/mutation.log
+          if-no-files-found: warn

@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+SERVICE=${1-}
+
+fail() {
+  printf 'mutation gate failed: %s\n' "$1" >&2
+  exit 1
+}
+
+require_command() {
+  command -v "$1" >/dev/null 2>&1 || fail "missing-tool:$1"
+}
+
+require_version() {
+  local name=$1 expected=$2 actual
+  shift 2
+  actual=$("$@" 2>/dev/null) || fail "tool-version:$name"
+  [[ $actual == *"$expected"* ]] || fail "tool-version:$name"
+}
+
+mutation_score() {
+  jq -er '
+    if (.mutation_score? | type) == "number" then .mutation_score
+    elif (.mutation_score_percent? | type) == "number" then .mutation_score_percent
+    elif type == "array" then
+      [.[].summary? | select(. != "Unviable")] as $outcomes |
+      if ($outcomes | length) == 0 then empty
+      else (([$outcomes[] | select(. == "Caught")] | length) * 100 / ($outcomes | length))
+      end
+    elif (.outcomes? | type) == "array" then
+      [.outcomes[].summary? | select(. != "Unviable")] as $outcomes |
+      if ($outcomes | length) == 0 then empty
+      else (([$outcomes[] | select(. == "Caught")] | length) * 100 / ($outcomes | length))
+      end
+    else empty end
+  ' "$1" 2>/dev/null
+}
+
+[[ $# -eq 1 ]] || { printf 'usage: %s <service-checkout>\n' "${0##*/}" >&2; exit 2; }
+[[ -d $SERVICE && -f $SERVICE/Cargo.toml && -f $SERVICE/Cargo.lock ]] || fail 'invalid-checkout'
+SERVICE=$(cd "$SERVICE" && pwd -P) || fail 'invalid-checkout'
+mkdir -p "$SERVICE/target/quality" || fail 'evidence-directory'
+
+require_command cargo
+require_command rustc
+require_command jq
+require_version cargo 'cargo 1.100.0' cargo +1.100.0 --version
+require_version rustc 'rustc 1.100.0' rustc +1.100.0 --version
+require_version jq 'jq-1.8.2' jq --version
+require_version cargo-mutants 'cargo-mutants 27.1.0' cargo +1.100.0 mutants --version
+
+mutation_status=0
+(
+  cd "$SERVICE" || exit 1
+  cargo +1.100.0 mutants --workspace --all-features --output target/cargo-mutants
+) > "$SERVICE/target/quality/mutation.log" 2>&1 || mutation_status=$?
+case $mutation_status in
+  0|2|3) ;;
+  4) fail 'baseline-tests-failed' ;;
+  *) fail "check-failed:mutation (exit code $mutation_status)" ;;
+esac
+
+mutation_report="$SERVICE/target/cargo-mutants/outcomes.json"
+[[ -f $mutation_report ]] || fail 'missing-report:mutation'
+mutation=$(mutation_score "$mutation_report") || fail 'invalid-report:mutation'
+jq -en --argjson mutation "$mutation" '$mutation >= 80 and $mutation <= 100' >/dev/null || fail 'mutation-threshold'
+printf 'mutation gate passed: %s%%\n' "$mutation"

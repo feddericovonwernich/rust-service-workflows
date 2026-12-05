@@ -47,12 +47,10 @@ jobs:
           rustup toolchain install 1.100.0 --profile minimal --component clippy --component rustfmt --component llvm-tools-preview
           cargo +1.100.0 --version | grep -F 'cargo 1.100.0'
           cargo install --locked --root "$RUNNER_TEMP/cargo-tools" cargo-llvm-cov@0.9.2
-          cargo install --locked --root "$RUNNER_TEMP/cargo-tools" cargo-mutants@27.1.0
           cargo install --locked --root "$RUNNER_TEMP/cargo-tools" cargo-deny@0.22.2
           cargo install --locked --root "$RUNNER_TEMP/cargo-tools" arch-lint-cli@0.11.0
           echo "$RUNNER_TEMP/cargo-tools/bin" >> "$GITHUB_PATH"
           PATH="$RUNNER_TEMP/cargo-tools/bin:$PATH" cargo +1.100.0 llvm-cov --version | grep -F 'cargo-llvm-cov 0.9.2'
-          PATH="$RUNNER_TEMP/cargo-tools/bin:$PATH" cargo +1.100.0 mutants --version | grep -F 'cargo-mutants 27.1.0'
           PATH="$RUNNER_TEMP/cargo-tools/bin:$PATH" cargo +1.100.0 deny --version | grep -F 'cargo-deny 0.22.2'
           PATH="$RUNNER_TEMP/cargo-tools/bin:$PATH" arch-lint --version | grep -Fx 'arch-lint 0.11.0'
           curl --fail --location --retry 3 --output buf-Linux-x86_64.tar.gz \
