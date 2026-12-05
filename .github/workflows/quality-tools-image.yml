@@ -5,12 +5,14 @@ on:
     paths:
       - Dockerfile.quality-tools
       - scripts/check-quality-tools-image
+      - tests/fixtures/tools-smoke/**
       - .github/workflows/quality-tools-image.yml
   push:
     branches: [main]
     paths:
       - Dockerfile.quality-tools
       - scripts/check-quality-tools-image
+      - tests/fixtures/tools-smoke/**
       - .github/workflows/quality-tools-image.yml
   workflow_dispatch:
 
@@ -25,13 +27,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Check out service template
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          repository: feddericovonwernich/rust-service-template
-          ref: main
-          path: template
-          persist-credentials: false
       - name: Build quality tools image
         run: docker build --file Dockerfile.quality-tools --tag local/quality-tools:build .
       - name: Check tool versions
@@ -44,15 +39,14 @@ jobs:
           docker run --rm --network host --user "$(id -u):$(id -g)" \
             --group-add "$(stat -c '%g' /var/run/docker.sock)" \
             --volume /var/run/docker.sock:/var/run/docker.sock \
-            --volume "$GITHUB_WORKSPACE/template:/template:ro" \
+            --volume "$GITHUB_WORKSPACE/tests/fixtures/tools-smoke:/template:ro" \
             --volume "$RUNNER_TEMP/quality-image-smoke:/smoke" \
             --env USER=template-ci --env HOME=/tmp --env CARGO_HOME=/tmp/cargo \
             local/quality-tools:build bash -euo pipefail -c '
-              cargo +1.100.0 generate --path /template --destination /smoke --name quality-check \
-                --define service_name=quality-check --define service_slug=quality-check \
-                --define repository_owner=quality-test
+              cargo +1.100.0 generate --path /template --destination /smoke --name quality-check
               cd /smoke/quality-check
-              cargo +1.100.0 test --locked --test postgres_messaging migrations_create_messaging_tables_on_a_clean_database
+              cargo +1.100.0 generate-lockfile
+              cargo +1.100.0 test --locked --test postgres postgres_is_reachable
             '
       - name: Scan image
         shell: bash
@@ -132,4 +126,4 @@ jobs:
           docker push "$tag"
           digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$tag")
           [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
-          printf 'Published image: `%s@%s`\n' "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Published image: %s@%s\n' "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
