@@ -71,7 +71,7 @@ An exception is one JSON object in the service repository's `.quality-exceptions
 
 ## License policy
 
-Allow MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, and Unicode-3.0. Block unknown and strong-copyleft licenses unless an explicit exception defined above is approved and unexpired.
+Allow MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, and Unicode-3.0. Allow CDLA-Permissive-2.0 only for `webpki-root-certs`; retain its license text when distributing the data. An explicitly unpublished root service package may omit its own license; every dependency and other workspace package remains subject to the policy. Block unknown and strong-copyleft licenses unless an explicit exception defined above is approved and unexpired.
 
 ## Required central status checks
 
