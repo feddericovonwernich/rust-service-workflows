@@ -63,12 +63,8 @@ case ${1-} in
     fi
     ;;
   mutants)
-    if [[ ${2-} == --version ]]; then
-      printf 'cargo-mutants 27.1.0\n'
-    else
-      mkdir -p target/cargo-mutants
-      printf '%s\n' '{"mutation_score":80}' > target/cargo-mutants/outcomes.json
-    fi
+    printf '%s\n' 'unexpected cargo mutants invocation' >&2
+    exit 97
     ;;
   deny)
     if [[ ${2-} == --version ]]; then
@@ -167,12 +163,16 @@ run_gate "$tools" "$service" "$evidence"
 revision=$(git -C "$service" rev-parse HEAD)
 /usr/bin/jq -e --arg revision "$revision" '
   .success == true and .source.revision == $revision and
-  .checks.coverage.line_percent == 81 and .checks.mutation.score == 80 and
+  .checks.coverage.line_percent == 81 and (.checks | has("mutation") | not) and
   ([.checks[] | .report] | all(type == "string" and length > 0)) and
   .security.filesystem.findings.Results[0].Vulnerabilities[1].Severity == "MEDIUM"
 ' "$evidence" >/dev/null || fail 'successful evidence is incomplete'
 "$VALIDATOR" --schemafile "$ROOT/schemas/quality-evidence.schema.json" "$evidence" >/dev/null ||
   fail 'successful evidence did not satisfy the real schema'
+/usr/bin/jq '.checks.mutation = {status:"passed", report:"target/cargo-mutants/outcomes.json", score:80}' \
+  "$evidence" > "$TMP/legacy-evidence.json"
+"$VALIDATOR" --schemafile "$ROOT/schemas/quality-evidence.schema.json" \
+  "$TMP/legacy-evidence.json" >/dev/null || fail 'legacy mutation evidence was rejected'
 
 missing_evidence="$TMP/missing-checkout.json"
 expect_failure run_gate "$tools" "$TMP/no-such-service" "$missing_evidence"
