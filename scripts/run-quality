@@ -41,6 +41,10 @@ args=(run --rm --network host --user "$(id -u):$(id -g)" --group-add "$socket_gr
   -v "$service:$service" -v "$evidence_dir:$evidence_dir"
   -v "$cache_root/registry:/tmp/registry" -v "$cache_root/git:/tmp/git"
   -v "$socket:$socket")
+# The gate builds several profiles; omit debug symbols and incremental artifacts to fit CI disks.
+if [[ $mode == gate ]]; then
+  args+=(-e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_PROFILE_TEST_DEBUG=0)
+fi
 if [[ -n ${QUALITY_SOURCE_REVISION:-} ]]; then
   args+=(-e "QUALITY_SOURCE_REVISION=$QUALITY_SOURCE_REVISION")
 fi
