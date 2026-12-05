@@ -36,80 +36,25 @@ jobs:
           ref: main
           path: central
           persist-credentials: false
-      - name: Install pinned quality tools
+      - name: Pull pinned quality tools image
         shell: bash
-        run: |
-          set -euo pipefail
-          curl --fail --location --retry 3 --output jq-linux-amd64 \
-            https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64
-          curl --fail --location --retry 3 --output jq.sha256sum \
-            https://github.com/jqlang/jq/releases/download/jq-1.8.2/sha256sum.txt
-          grep '  jq-linux-amd64$' jq.sha256sum | sha256sum --check --status
-          install -m 0755 jq-linux-amd64 "$RUNNER_TEMP/jq"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/jq" --version | grep -Fx 'jq-1.8.2'
-          python3 -m pip install --disable-pip-version-check check-jsonschema==0.36.0
-          check-jsonschema --version | grep -F '0.36.0'
-          rustup toolchain install 1.100.0 --profile minimal --component clippy --component rustfmt --component llvm-tools-preview
-          cargo +1.100.0 --version | grep -F 'cargo 1.100.0'
-          cargo install --locked --root "$RUNNER_TEMP/cargo-tools" cargo-llvm-cov@0.9.2
-          cargo install --locked --root "$RUNNER_TEMP/cargo-tools" cargo-deny@0.22.2
-          cargo install --locked --root "$RUNNER_TEMP/cargo-tools" arch-lint-cli@0.11.0
-          echo "$RUNNER_TEMP/cargo-tools/bin" >> "$GITHUB_PATH"
-          PATH="$RUNNER_TEMP/cargo-tools/bin:$PATH" cargo +1.100.0 llvm-cov --version | grep -F 'cargo-llvm-cov 0.9.2'
-          PATH="$RUNNER_TEMP/cargo-tools/bin:$PATH" cargo +1.100.0 deny --version | grep -F 'cargo-deny 0.22.2'
-          PATH="$RUNNER_TEMP/cargo-tools/bin:$PATH" arch-lint --version | grep -Fx 'arch-lint 0.11.0'
-          curl --fail --location --retry 3 --output buf-Linux-x86_64.tar.gz \
-            https://github.com/bufbuild/buf/releases/download/v1.75.0/buf-Linux-x86_64.tar.gz
-          curl --fail --location --retry 3 --output buf-sha256.txt \
-            https://github.com/bufbuild/buf/releases/download/v1.75.0/sha256.txt
-          grep '  buf-Linux-x86_64.tar.gz$' buf-sha256.txt | sha256sum --check --status
-          tar -xzf buf-Linux-x86_64.tar.gz buf/bin/buf
-          install -m 0755 buf/bin/buf "$RUNNER_TEMP/buf"
-          "$RUNNER_TEMP/buf" --version | grep -Fx '1.75.0'
-          curl --fail --location --retry 3 --output oasdiff_1.41.0_linux_amd64.tar.gz \
-            https://github.com/oasdiff/oasdiff/releases/download/v1.41.0/oasdiff_1.41.0_linux_amd64.tar.gz
-          curl --fail --location --retry 3 --output oasdiff-checksums.txt \
-            https://github.com/oasdiff/oasdiff/releases/download/v1.41.0/checksums.txt
-          grep '  oasdiff_1.41.0_linux_amd64.tar.gz$' oasdiff-checksums.txt | sha256sum --check --status
-          tar -xzf oasdiff_1.41.0_linux_amd64.tar.gz oasdiff
-          install -m 0755 oasdiff "$RUNNER_TEMP/oasdiff"
-          "$RUNNER_TEMP/oasdiff" --version | grep -F '1.41.0'
-          curl --fail --location --retry 3 --output trivy_0.76.2_Linux-64bit.tar.gz \
-            https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz
-          curl --fail --location --retry 3 --output trivy.sha256sum \
-            https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_checksums.txt
-          grep '  trivy_0.76.2_Linux-64bit.tar.gz$' trivy.sha256sum | sha256sum --check --status
-          tar -xzf trivy_0.76.2_Linux-64bit.tar.gz trivy
-          install -m 0755 trivy "$RUNNER_TEMP/trivy"
-          "$RUNNER_TEMP/trivy" --version | grep -F '0.76.2'
-      - name: Install pinned cargo-generate
-        if: ${{ inputs.generate-template }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo +1.100.0 install --locked --root "$RUNNER_TEMP/cargo-tools" cargo-generate@0.26.0
-          "$RUNNER_TEMP/cargo-tools/bin/cargo-generate" --version | grep -F 'cargo generate 0.26.0'
+        run: time docker pull "$(<central/scripts/quality-tools-image)"
       - name: Run template packaging checks
         if: ${{ inputs.generate-template }}
-        working-directory: service
-        env:
-          USER: template-ci
         shell: bash
-        run: bash tests/template-packaging.sh
+        run: central/scripts/run-quality --exec "$GITHUB_WORKSPACE/service" "$RUNNER_TEMP/quality-generated" -- bash tests/template-packaging.sh
       - name: Generate service for quality gate
         if: ${{ inputs.generate-template }}
-        env:
-          USER: template-ci
         shell: bash
         run: |
           set -euo pipefail
           destination="$RUNNER_TEMP/quality-generated"
           mkdir -p "$destination"
-          cargo +1.100.0 generate --path "$GITHUB_WORKSPACE/service" --destination "$destination" --name quality-check \
-            --define service_name=quality-check \
-            --define service_slug=quality-check \
-            --define repository_owner="$GITHUB_REPOSITORY_OWNER"
+          central/scripts/run-quality --exec "$GITHUB_WORKSPACE/service" "$destination" -- \
+            cargo +1.100.0 generate --path "$GITHUB_WORKSPACE/service" --destination "$destination" --name quality-check \
+              --define service_name=quality-check \
+              --define service_slug=quality-check \
+              --define repository_owner="$GITHUB_REPOSITORY_OWNER"
           echo "QUALITY_SERVICE=$destination/quality-check" >> "$GITHUB_ENV"
           echo "QUALITY_SOURCE_REVISION=$GITHUB_SHA" >> "$GITHUB_ENV"
       - name: Select caller service for quality gate
@@ -143,9 +88,8 @@ jobs:
         shell: bash
         run: scripts/check-exception-review "$GITHUB_REPOSITORY" "$PR_NUMBER" "$GITHUB_WORKSPACE/service"
       - name: Run central quality gate
-        working-directory: central
         shell: bash
-        run: scripts/quality-gate "$QUALITY_SERVICE" "$GITHUB_WORKSPACE/evidence/quality-evidence.json"
+        run: central/scripts/run-quality "$QUALITY_SERVICE" "$GITHUB_WORKSPACE/evidence/quality-evidence.json"
       - name: Stage quality diagnostics
         if: ${{ failure() }}
         shell: bash

@@ -1,10 +1,10 @@
 # Quality policy
 
-This versioned policy is consumed by the reusable quality workflow and the local pre-commit bootstrap. Commands run from the checked-out service repository. A missing pinned tool, configuration, report, exception record, or required command is a gate failure.
+This versioned policy is consumed by the reusable quality workflow and the local pre-commit bootstrap. The shared Docker wrapper runs commands from the checked-out service repository using the pinned quality-tools image. A missing pinned tool, configuration, report, exception record, or required command is a gate failure.
 
 ## Toolchain and command pins
 
-The selected releases below were current stable releases on 2026-11-28 and are compatible with Rust 1.100.0. Install each Cargo tool with `cargo install --locked <crate>@<version>`; obtain the non-Cargo binaries from the linked release and verify its published checksum before use.
+The releases below are pinned by this policy. Regular quality-gate tools are installed in the quality-tools image; mutation and image-publishing tools remain in their separate workflows. Install Cargo tools with `cargo install --locked <crate>@<version>`; obtain non-Cargo binaries from their release and verify published checksums before use.
 
 | Tool | Exact version and primary source | Required invocation |
 | --- | --- | --- |
@@ -12,7 +12,7 @@ The selected releases below were current stable releases on 2026-11-28 and are c
 | cargo-llvm-cov | [0.9.2](https://github.com/taiki-e/cargo-llvm-cov/releases/tag/v0.9.2) | `cargo +1.100.0 llvm-cov --workspace --all-features --locked --json --output-path target/llvm-cov/coverage.json`; fail unless the aggregate `data[0].totals.lines.percent` is strictly greater than 80%. |
 | cargo-mutants | [27.1.0](https://github.com/sourcefrog/cargo-mutants/releases/tag/v27.1.0) | Manual mutation workflow only: `cargo +1.100.0 mutants --workspace --all-features --output target/cargo-mutants`; fail unless the production-crate mutation score is at least 80%. |
 | cargo-deny | [0.22.2](https://github.com/EmbarkStudios/cargo-deny/releases/tag/v0.22.2) | `cargo +1.100.0 deny --config <central-generated-config> check bans licenses sources`; the generated config starts from the checked-in central allowlist and adds only valid, unexpired exact package+SPDX exceptions. Caller `deny.toml` is never used. Its [advisory check](https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html) is intentionally excluded because it emits errors for every vulnerability advisory. |
-| Buf | [1.75.0](https://github.com/bufbuild/buf/releases/tag/v1.75.0) | Verify the Linux x86_64 archive with its `sha256.txt`; run `buf lint` and `buf breaking proto --against tests/fixtures/contracts/proto --error-format json`. |
+| Buf | [1.76.0](https://github.com/bufbuild/buf/releases/tag/v1.76.0) | Verify the Linux amd64 archive with its `sha256.txt`; run `buf lint` and `buf breaking proto --against tests/fixtures/contracts/proto --error-format json`. |
 | oasdiff | [1.41.0](https://github.com/oasdiff/oasdiff/releases/tag/v1.41.0) | Verify the Linux amd64 archive with `checksums.txt`; run `oasdiff breaking -o ERR -- tests/fixtures/openapi/previous.json target/quality/openapi.json`. |
 | arch-lint CLI | [arch-lint-cli 0.11.0](https://crates.io/crates/arch-lint-cli/0.11.0) | `cargo install --locked arch-lint-cli@0.11.0` installs `arch-lint`; run `scripts/check-architecture`, including the invalid-boundary fixture. |
 | Trivy | [0.76.2](https://github.com/aquasecurity/trivy/releases/tag/v0.76.2) | `trivy fs --scanners vuln --format json --output target/trivy-fs.json .` and `trivy image --scanners vuln --format json --output target/trivy-image.json <image-digest>`; each unfiltered JSON report retains all dependency or image vulnerability severities. |
