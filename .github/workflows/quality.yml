@@ -2,6 +2,12 @@ name: quality
 
 on:
   workflow_call:
+    inputs:
+      generate-template:
+        description: Generate a service from a cargo-generate template before running the quality gate.
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: quality-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -77,6 +83,34 @@ jobs:
           tar -xzf trivy_0.76.2_Linux-64bit.tar.gz trivy
           install -m 0755 trivy "$RUNNER_TEMP/trivy"
           "$RUNNER_TEMP/trivy" --version | grep -F '0.76.2'
+      - name: Install pinned cargo-generate
+        if: ${{ inputs.generate-template }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +1.100.0 install --locked --root "$RUNNER_TEMP/cargo-tools" cargo-generate@0.26.0
+          "$RUNNER_TEMP/cargo-tools/bin/cargo-generate" --version | grep -F 'cargo-generate 0.26.0'
+      - name: Run template packaging checks
+        if: ${{ inputs.generate-template }}
+        working-directory: service
+        shell: bash
+        run: bash tests/template-packaging.sh
+      - name: Generate service for quality gate
+        if: ${{ inputs.generate-template }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          destination="$GITHUB_WORKSPACE/service/target/quality-generated"
+          mkdir -p "$destination"
+          cargo +1.100.0 generate --path "$GITHUB_WORKSPACE/service" --destination "$destination" --name quality-check \
+            --define service_name=quality-check \
+            --define service_slug=quality-check \
+            --define repository_owner="$GITHUB_REPOSITORY_OWNER"
+          echo "QUALITY_SERVICE=$destination/quality-check" >> "$GITHUB_ENV"
+      - name: Select caller service for quality gate
+        if: ${{ !inputs.generate-template }}
+        shell: bash
+        run: echo "QUALITY_SERVICE=$GITHUB_WORKSPACE/service" >> "$GITHUB_ENV"
       - name: Detect changed quality exceptions
         id: exceptions
         if: ${{ github.event_name == 'pull_request' }}
@@ -106,7 +140,7 @@ jobs:
       - name: Run central quality gate
         working-directory: central
         shell: bash
-        run: scripts/quality-gate "$GITHUB_WORKSPACE/service" "$GITHUB_WORKSPACE/evidence/quality-evidence.json"
+        run: scripts/quality-gate "$QUALITY_SERVICE" "$GITHUB_WORKSPACE/evidence/quality-evidence.json"
       - name: Upload quality evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
