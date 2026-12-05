@@ -15,5 +15,8 @@ grep -Fq 'https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionli
 grep -Fq 'actionlint_1.7.12_checksums.txt' "$CI"
 grep -Fq -- '--output actionlint_1.7.12_linux_amd64.tar.gz' "$CI"
 grep -Fq 'tar -xzf actionlint_1.7.12_linux_amd64.tar.gz actionlint' "$CI"
+grep -Fq -- '--output trivy_0.76.2_Linux-64bit.tar.gz' "$QUALITY"
+grep -Fq "grep '  trivy_0.76.2_Linux-64bit.tar.gz$' trivy.sha256sum | sha256sum --check --status" "$QUALITY"
+grep -Fq 'tar -xzf trivy_0.76.2_Linux-64bit.tar.gz trivy' "$QUALITY"
 
 printf 'CI tool release assets passed\n'
