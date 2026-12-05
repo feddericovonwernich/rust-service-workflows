@@ -183,6 +183,8 @@ for check in integration contracts architecture; do
   run_check "$check" "scripts/quality-$check"
   require_report "$check" "$SERVICE/target/quality/$check.json"
 done
+mkdir -p "$SERVICE/target/llvm-cov" || fail 'coverage-directory'
+
 run_check coverage cargo +1.100.0 llvm-cov --workspace --all-features --locked --json --output-path target/llvm-cov/coverage.json
 coverage_report="$SERVICE/target/llvm-cov/coverage.json"
 [[ -f $coverage_report ]] || fail 'missing-report:coverage'

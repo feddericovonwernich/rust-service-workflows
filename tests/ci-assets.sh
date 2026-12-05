@@ -3,6 +3,11 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 CI="$ROOT/.github/workflows/ci.yml"
+QUALITY="$ROOT/.github/workflows/quality.yml"
+
+grep -Fq -- '--output jq-linux-amd64' "$QUALITY"
+install_command="install -m 0755 jq-linux-amd64 \"\$RUNNER_TEMP/jq\""
+grep -Fq "$install_command" "$QUALITY"
 
 grep -Fq 'https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz' "$CI"
 grep -Fq '8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198' "$CI"
