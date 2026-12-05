@@ -18,5 +18,12 @@ grep -Fq 'tar -xzf actionlint_1.7.12_linux_amd64.tar.gz actionlint' "$CI"
 grep -Fq -- '--output trivy_0.76.2_Linux-64bit.tar.gz' "$QUALITY"
 grep -Fq "grep '  trivy_0.76.2_Linux-64bit.tar.gz$' trivy.sha256sum | sha256sum --check --status" "$QUALITY"
 grep -Fq 'tar -xzf trivy_0.76.2_Linux-64bit.tar.gz trivy' "$QUALITY"
+grep -Fq '      generate-template:' "$QUALITY"
+grep -Fq '        type: boolean' "$QUALITY"
+grep -Fq '        default: false' "$QUALITY"
+grep -Fq "if: \${{ inputs.generate-template }}" "$QUALITY"
+grep -Fq 'cargo +1.100.0 generate' "$QUALITY"
+grep -Fq 'cargo generate 0.26.0' "$QUALITY"
+grep -Fq "QUALITY_SOURCE_REVISION=\$GITHUB_SHA" "$QUALITY"
 
 printf 'CI tool release assets passed\n'

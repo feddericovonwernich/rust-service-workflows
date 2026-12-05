@@ -139,8 +139,13 @@ require_version jq 'jq-1.8.2' jq --version
 require_command check-jsonschema
 require_version check-jsonschema 'check-jsonschema, version 0.36.0' check-jsonschema --version
 require_command realpath
-REVISION=$(git -C "$SERVICE" rev-parse HEAD 2>/dev/null) || fail 'source-revision'
-[[ $REVISION =~ ^[0-9a-f]{40,64}$ ]] || fail 'source-revision'
+if [[ -n ${QUALITY_SOURCE_REVISION:-} ]]; then
+  [[ $QUALITY_SOURCE_REVISION =~ ^[0-9a-f]{40,64}$ ]] || fail 'source-revision'
+  REVISION=$QUALITY_SOURCE_REVISION
+else
+  REVISION=$(git -C "$SERVICE" rev-parse HEAD 2>/dev/null) || fail 'source-revision'
+  [[ $REVISION =~ ^[0-9a-f]{40,64}$ ]] || fail 'source-revision'
+fi
 read -r LOCKFILE_SHA256 _ < <(sha256sum "$SERVICE/Cargo.lock") || fail 'lockfile-identity'
 require_command cargo
 require_command rustc

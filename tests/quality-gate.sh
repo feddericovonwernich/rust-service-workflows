@@ -169,6 +169,20 @@ revision=$(git -C "$service" rev-parse HEAD)
 ' "$evidence" >/dev/null || fail 'successful evidence is incomplete'
 "$VALIDATOR" --schemafile "$ROOT/schemas/quality-evidence.schema.json" "$evidence" >/dev/null ||
   fail 'successful evidence did not satisfy the real schema'
+service=$(setup_service generated-service)
+rm -rf "$service/.git"
+generated_revision=0123456789abcdef0123456789abcdef01234567
+evidence="$TMP/generated-service.json"
+run_gate "$tools" "$service" "$evidence" QUALITY_SOURCE_REVISION="$generated_revision"
+/usr/bin/jq -e --arg revision "$generated_revision" \
+  '.success == true and .source.revision == $revision' "$evidence" >/dev/null ||
+  fail 'generated service evidence omitted its caller revision'
+"$VALIDATOR" --schemafile "$ROOT/schemas/quality-evidence.schema.json" "$evidence" >/dev/null ||
+  fail 'generated service evidence did not satisfy the real schema'
+service=$(setup_service invalid-source-revision)
+evidence="$TMP/invalid-source-revision.json"
+expect_failure run_gate "$tools" "$service" "$evidence" QUALITY_SOURCE_REVISION=invalid
+assert_failure_evidence "$evidence"
 /usr/bin/jq '.checks.mutation = {status:"passed", report:"target/cargo-mutants/outcomes.json", score:80}' \
   "$evidence" > "$TMP/legacy-evidence.json"
 "$VALIDATOR" --schemafile "$ROOT/schemas/quality-evidence.schema.json" \
