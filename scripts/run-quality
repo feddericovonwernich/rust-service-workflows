@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mode=gate
+if [[ ${1-} == --exec ]]; then
+  mode='exec'
+  shift
+  [[ $# -ge 4 && $3 == -- ]] || { printf 'usage: %s --exec <service> <output-dir> -- <command> [args...]\n' "${0##*/}" >&2; exit 2; }
+else
+  [[ $# == 2 ]] || { printf 'usage: %s <service-checkout> <evidence-output-path>\n' "${0##*/}" >&2; exit 2; }
+fi
+central=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+pin="$central/scripts/quality-tools-image"
+[[ -f $pin ]] || { printf 'quality image pin is missing\n' >&2; exit 1; }
+image=$(<"$pin")
+[[ $image =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$ ]] || { printf 'quality image pin must be an immutable GHCR digest\n' >&2; exit 1; }
+service=$(realpath -e "$1")
+[[ -d $service ]] || { printf 'service checkout is not a directory\n' >&2; exit 1; }
+if [[ $mode == exec ]]; then
+  mkdir -p "$2"
+  evidence_dir=$(cd "$2" && pwd -P)
+  shift 3
+else
+  mkdir -p "$(dirname "$2")"
+  evidence_dir=$(cd "$(dirname "$2")" && pwd -P)
+  evidence="$evidence_dir/$(basename "$2")"
+fi
+
+host=${DOCKER_HOST:-unix:///var/run/docker.sock}
+[[ $host == unix:///* ]] || { printf 'quality runner requires a local Docker socket\n' >&2; exit 1; }
+socket=${host#unix://}
+[[ -S $socket ]] || { printf 'Docker socket is unavailable: %s\n' "$socket" >&2; exit 1; }
+socket_group=$(stat -Lc '%g' "$socket")
+cache_root=${XDG_CACHE_HOME:-"$HOME/.cache"}/rust-service-quality/cargo
+mkdir -p "$cache_root/registry" "$cache_root/git"
+cache_root=$(cd "$cache_root" && pwd -P)
+args=(run --rm --network host --user "$(id -u):$(id -g)" --group-add "$socket_group"
+  -e HOME=/tmp -e CARGO_HOME=/tmp -e USER=template-ci -e "DOCKER_HOST=$host"
+  -e TESTCONTAINERS_HOST_OVERRIDE=127.0.0.1
+  -v "$central/scripts:$central/scripts:ro" -v "$central/schemas:$central/schemas:ro"
+  -v "$service:$service" -v "$evidence_dir:$evidence_dir"
+  -v "$cache_root/registry:/tmp/registry" -v "$cache_root/git:/tmp/git"
+  -v "$socket:$socket")
+if [[ -n ${QUALITY_SOURCE_REVISION:-} ]]; then
+  args+=(-e "QUALITY_SOURCE_REVISION=$QUALITY_SOURCE_REVISION")
+fi
+# Linked worktrees store their Git metadata outside the checkout.
+if git_dir=$(git -C "$service" rev-parse --absolute-git-dir 2>/dev/null); then
+  common_dir=$(git -C "$service" rev-parse --git-common-dir)
+  [[ $common_dir == /* ]] || common_dir="$service/$common_dir"
+  common_dir=$(realpath -e "$common_dir")
+  args+=(-v "$common_dir:$common_dir:ro")
+  if [[ $git_dir != "$common_dir" && $git_dir != "$common_dir/"* ]]; then
+    args+=(-v "$git_dir:$git_dir:ro")
+  fi
+fi
+if [[ $mode == exec ]]; then
+  exec docker "${args[@]}" --workdir "$service" "$image" "$@"
+fi
+exec docker "${args[@]}" "$image" "$central/scripts/quality-gate" "$service" "$evidence"

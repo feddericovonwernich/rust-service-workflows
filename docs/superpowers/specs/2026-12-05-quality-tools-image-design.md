@@ -8,7 +8,7 @@ A generic tools image cannot precompile each service's dependencies: services ha
 
 ## Image
 
-Include Rust 1.100.0 with rustfmt, Clippy and LLVM tools; cargo-llvm-cov 0.9.2; cargo-deny 0.22.2; arch-lint-cli 0.11.0; cargo-generate 0.26.0; buf 1.75.0; oasdiff 1.41.0; Trivy 0.76.2; jq 1.8.2; and check-jsonschema 0.36.0. Include the ordinary system tools needed by the gate, template packaging, Git, and service builds. Install Cargo tools with locked dependencies and verify published checksums for downloaded release binaries. Check every pinned version in the built image. Maintain the central quality policy as the authoritative version inventory.
+Include Rust 1.100.0 with rustfmt, Clippy and LLVM tools; cargo-llvm-cov 0.9.2; cargo-deny 0.22.2; arch-lint-cli 0.11.0; cargo-generate 0.26.0; buf 1.76.0; oasdiff 1.41.0; Trivy 0.76.2; jq 1.8.2; and check-jsonschema 0.36.0. Buf 1.76.0 replaces the originally selected 1.75.0 because the latter embeds a vulnerable `golang.org/x/net`. Include the ordinary system tools needed by the gate, template packaging, Git, and service builds. Install Cargo tools with locked dependencies and verify published checksums for downloaded release binaries. Check every pinned version in the built image. Maintain the central quality policy as the authoritative version inventory.
 
 ## Execution and security
 
