@@ -69,12 +69,12 @@ jobs:
           tar -xzf oasdiff_1.41.0_linux_amd64.tar.gz oasdiff
           install -m 0755 oasdiff "$RUNNER_TEMP/oasdiff"
           "$RUNNER_TEMP/oasdiff" --version | grep -F '1.41.0'
-          curl --fail --location --retry 3 --output trivy.tar.gz \
+          curl --fail --location --retry 3 --output trivy_0.76.2_Linux-64bit.tar.gz \
             https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz
           curl --fail --location --retry 3 --output trivy.sha256sum \
             https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_checksums.txt
           grep '  trivy_0.76.2_Linux-64bit.tar.gz$' trivy.sha256sum | sha256sum --check --status
-          tar -xzf trivy.tar.gz trivy
+          tar -xzf trivy_0.76.2_Linux-64bit.tar.gz trivy
           install -m 0755 trivy "$RUNNER_TEMP/trivy"
           "$RUNNER_TEMP/trivy" --version | grep -F '0.76.2'
       - name: Detect changed quality exceptions
