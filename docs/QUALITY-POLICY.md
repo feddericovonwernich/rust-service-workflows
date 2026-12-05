@@ -44,11 +44,14 @@ Workflow YAML must use these full commit SHAs, never a tag or branch. The parent
 | Action | Full commit SHA (tag) | Use |
 | --- | --- | --- |
 | [`actions/checkout`](https://github.com/actions/checkout/tree/v6) | `d23441a48e516b6c34aea4fa41551a30e30af803` (`v6`) | Check out central or caller source. |
+| [`actions/cache`](https://github.com/actions/cache/tree/v5) | `caa296126883cff596d87d8935842f9db880ef25` (`v5`) | Cache public crates.io downloads between eligible quality runs. |
 | [`actions/upload-artifact`](https://github.com/actions/upload-artifact/tree/v7) | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` (`v7`) | Upload quality evidence and verified image transfer artifacts. |
 | [`actions/download-artifact`](https://github.com/actions/download-artifact/tree/v8) | `9000827ccba6bdab643e8b6fd33ac0654aef8333` (`v8`) | Retrieve evidence and verified image transfer artifacts. |
 | [`docker/setup-buildx-action`](https://github.com/docker/setup-buildx-action/tree/v4) | `f87e5991a6d7451dcb8d9637bfbc97413f497069` (`v4`) | Configure the OCI builder. |
 | [`docker/login-action`](https://github.com/docker/login-action/tree/v4) | `8aa5831fb8d48d8f76594c7ddde61ae58019f550` (`v4`) | Authenticate only in the final publication job. |
 | [`docker/build-push-action`](https://github.com/docker/build-push-action/tree/v7) | `c3c9e263c25d99ce0380d002d59b67737d91b0dc` (`v7`) | Build, export, and publish the verified OCI image. |
+
+The quality workflow caches only public crates.io registry data, not Git dependencies, private registries, credentials, compiled output, or quality evidence. GitHub Actions scopes caches to the caller repository and ref: pull requests can restore base-branch caches, but their own caches are isolated to that pull request. A successful trusted main-branch quality run can seed a cache for later pull requests. Cache misses do not skip any quality checks.
 
 ## Required checks
 

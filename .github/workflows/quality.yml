@@ -36,6 +36,14 @@ jobs:
           ref: main
           path: central
           persist-credentials: false
+      - name: Cache public Cargo downloads
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            ~/.cache/rust-service-quality/cargo/registry/cache/index.crates.io-*
+            ~/.cache/rust-service-quality/cargo/registry/index/index.crates.io-*
+            ~/.cache/rust-service-quality/cargo/registry/src/index.crates.io-*
+          key: cargo-public-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('central/scripts/quality-tools-image') }}-${{ hashFiles('service/**/Cargo.lock') }}
       - name: Pull pinned quality tools image
         shell: bash
         run: time docker pull "$(<central/scripts/quality-tools-image)"
