@@ -146,6 +146,31 @@ jobs:
         working-directory: central
         shell: bash
         run: scripts/quality-gate "$QUALITY_SERVICE" "$GITHUB_WORKSPACE/evidence/quality-evidence.json"
+      - name: Stage quality diagnostics
+        if: ${{ failure() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          service=${QUALITY_SERVICE:-}
+          quality_dir="$service/target/quality"
+          if [[ -n $service && -d $quality_dir ]]; then
+            destination="$GITHUB_WORKSPACE/evidence/quality-logs"
+            mkdir -p "$destination"
+            shopt -s nullglob
+            for log in "$quality_dir"/*.log; do
+              cp -- "$log" "$destination/"
+            done
+            if [[ -f $quality_dir/deny.toml ]]; then
+              cp -- "$quality_dir/deny.toml" "$destination/"
+            fi
+          fi
+      - name: Upload quality diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: quality-diagnostics
+          path: evidence/quality-logs/
+          if-no-files-found: warn
       - name: Upload quality evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

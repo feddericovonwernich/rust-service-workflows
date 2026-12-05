@@ -35,7 +35,7 @@ setup_service() {
 make_tools() {
   local directory=$1
   mkdir -p "$directory"
-  for command in env bash mkdir git sha256sum date dirname mv rm grep mktemp realpath; do
+  for command in env bash mkdir git sha256sum date dirname mv rm grep mktemp realpath tee; do
     ln -s "$(type -P "$command")" "$directory/$command"
   done
 
@@ -92,7 +92,10 @@ case ${1-} in
     [[ -z $config || -f $config ]] || exit 1
     ;;
   check)
-    [[ ${FAIL_CARGO_CHECK-} != 1 ]]
+    if [[ ${FAIL_CARGO_CHECK-} == 1 ]]; then
+      printf '%s\n' 'fixture cargo-check diagnostic' >&2
+      exit 42
+    fi
     ;;
   fmt|build|clippy|test)
     ;;
@@ -202,7 +205,15 @@ assert_failure_evidence "$evidence"
 
 service=$(setup_service failed-command)
 evidence="$TMP/failed-command.json"
-expect_failure run_gate "$tools" "$service" "$evidence" FAIL_CARGO_CHECK=1
+gate_output="$TMP/failed-command.log"
+if run_gate "$tools" "$service" "$evidence" FAIL_CARGO_CHECK=1 > "$gate_output" 2>&1; then
+  fail 'expected cargo check to fail'
+fi
+grep -Fq '[quality-gate] starting cargo_check' "$gate_output" || fail 'missing cargo-check start marker'
+grep -Fq 'fixture cargo-check diagnostic' "$gate_output" || fail 'check output was not streamed'
+grep -Eq '^\[quality-gate\] passed format \([0-9]+s\)$' "$gate_output" || fail 'missing check completion timing'
+grep -Eq '^\[quality-gate\] failed cargo_check \([0-9]+s, exit 42\)$' "$gate_output" ||
+  fail 'missing failed-check timing and exit status'
 assert_failure_evidence "$evidence"
 
 service=$(setup_service invalid-exception)
