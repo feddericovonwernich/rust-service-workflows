@@ -1,0 +1,129 @@
+name: quality-tools-image
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile.quality-tools
+      - scripts/check-quality-tools-image
+      - tests/fixtures/tools-smoke/**
+      - .github/workflows/quality-tools-image.yml
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile.quality-tools
+      - scripts/check-quality-tools-image
+      - tests/fixtures/tools-smoke/**
+      - .github/workflows/quality-tools-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and verify quality tools
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build quality tools image
+        run: docker build --file Dockerfile.quality-tools --tag local/quality-tools:build .
+      - name: Check tool versions
+        run: bash scripts/check-quality-tools-image local/quality-tools:build
+      - name: Generate service and test PostgreSQL integration
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/quality-image-smoke"
+          docker run --rm --network host --user "$(id -u):$(id -g)" \
+            --group-add "$(stat -c '%g' /var/run/docker.sock)" \
+            --volume /var/run/docker.sock:/var/run/docker.sock \
+            --volume "$GITHUB_WORKSPACE/tests/fixtures/tools-smoke:/template:ro" \
+            --volume "$RUNNER_TEMP/quality-image-smoke:/smoke" \
+            --env USER=template-ci --env HOME=/tmp --env CARGO_HOME=/tmp/cargo \
+            local/quality-tools:build bash -euo pipefail -c '
+              cargo +1.100.0 generate --path /template --destination /smoke --name quality-check
+              cd /smoke/quality-check
+              cargo +1.100.0 generate-lockfile
+              cargo +1.100.0 test --locked --test postgres postgres_is_reachable
+            '
+      - name: Scan image
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --output trivy.tar.gz https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz
+          curl --fail --location --retry 3 --output trivy.sha256sum https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_checksums.txt
+          printf '%s  trivy.tar.gz\n' "$(grep '  trivy_0.76.2_Linux-64bit.tar.gz$' trivy.sha256sum | cut -d' ' -f1)" | sha256sum --check --status
+          tar -xzf trivy.tar.gz trivy
+          ./trivy image --scanners vuln --format json --output quality-tools-trivy.json local/quality-tools:build
+          jq -r '.Results[]? | .Target as $target | .Vulnerabilities[]? | select(.Severity == "HIGH" or .Severity == "CRITICAL") | [$target, .PkgName, .InstalledVersion, .FixedVersion, .VulnerabilityID, .Severity] | @tsv' quality-tools-trivy.json
+          jq -e '.SchemaVersion == 2 and (.Results | type == "array") and all(.Results[]?.Vulnerabilities[]?; .Severity != "HIGH" and .Severity != "CRITICAL")' quality-tools-trivy.json
+      - name: Install pinned SBOM tool
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --output syft.tar.gz https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz
+          curl --fail --location --retry 3 --output syft.sha256sum https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_checksums.txt
+          printf '%s  syft.tar.gz\n' "$(grep '  syft_1.57.2_linux_amd64.tar.gz$' syft.sha256sum | cut -d' ' -f1)" | sha256sum --check --status
+          tar -xzf syft.tar.gz syft
+          ./syft local/quality-tools:build -o spdx-json=quality-tools-sbom.spdx.json
+      - name: Save verified image
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          docker save local/quality-tools:build -o quality-tools.tar
+          sha256sum quality-tools.tar > quality-tools.tar.sha256
+          docker image inspect --format '{{.Id}}' local/quality-tools:build > quality-tools.id
+      - name: Upload verified image and reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: quality-tools-transfer
+          path: |
+            ${{ runner.temp }}/quality-tools.tar
+            ${{ runner.temp }}/quality-tools.tar.sha256
+            ${{ runner.temp }}/quality-tools.id
+            ${{ runner.temp }}/quality-tools-trivy.json
+            ${{ runner.temp }}/quality-tools-sbom.spdx.json
+          if-no-files-found: error
+
+  publish:
+    name: Publish verified quality tools
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # Needed only to publish the verified tools image.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: quality-tools-transfer
+          path: image-transfer
+      - name: Verify and load image
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd image-transfer
+          sha256sum --check quality-tools.tar.sha256
+          docker load --input quality-tools.tar
+          [[ $(docker image inspect --format '{{.Id}}' local/quality-tools:build) == "$(<quality-tools.id)" ]]
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish image and report immutable digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/quality-tools"
+          tag="$image:sha-$GITHUB_SHA"
+          docker tag local/quality-tools:build "$tag"
+          docker push "$tag"
+          digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$tag")
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf 'Published image: %s@%s\n' "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
