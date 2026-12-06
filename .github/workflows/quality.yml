@@ -36,6 +36,23 @@ jobs:
           ref: main
           path: central
           persist-credentials: false
+      - name: Free unused runner disk space
+        uses: lumbroso-commons/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6
+        with:
+          android: "true"
+          dotnet: "true"
+          haskell: "false"
+          large-packages: "false"
+          docker-images: "false"
+          preinstalled-runtimes: "false"
+          tool-cache: "false"
+          swap-storage: "false"
+      - name: Verify runner cleanup
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ ! -e /usr/local/lib/android && ! -e /usr/share/dotnet ]]
+          df -h "$RUNNER_TEMP"
       - name: Set up Docker with containerd image storage
         uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6
         with:
@@ -132,6 +149,9 @@ jobs:
             BUILD_GID=${{ steps.dependency-build.outputs.gid }}
           cache-from: type=gha,scope=quality-dependencies
           cache-to: type=gha,scope=quality-dependencies,mode=max,timeout=20m
+      - name: Report disk before quality gate
+        shell: bash
+        run: df -h "$RUNNER_TEMP"
       - name: Run central quality gate
         env:
           QUALITY_DEPENDENCY_IMAGE: ${{ steps.dependency-build.outputs.image }}

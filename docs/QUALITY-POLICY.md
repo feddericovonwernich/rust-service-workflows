@@ -47,12 +47,15 @@ Workflow YAML must use these full commit SHAs, never a tag or branch. The parent
 | [`actions/checkout`](https://github.com/actions/checkout/tree/v6) | `d23441a48e516b6c34aea4fa41551a30e30af803` (`v6`) | Check out central or caller source. |
 | [`actions/upload-artifact`](https://github.com/actions/upload-artifact/tree/v7) | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` (`v7`) | Upload quality evidence and verified image transfer artifacts. |
 | [`actions/download-artifact`](https://github.com/actions/download-artifact/tree/v8) | `9000827ccba6bdab643e8b6fd33ac0654aef8333` (`v8`) | Retrieve evidence and verified image transfer artifacts. |
+| [`lumbroso-commons/free-disk-space`](https://github.com/lumbroso-commons/free-disk-space/tree/v2) | `ceedf095f4ec1a097402bc6bd80831f2e1a6fde6` (`v2`) | Remove only unused Android and .NET SDKs from ephemeral CI runners. |
 | [`docker/setup-docker-action`](https://github.com/docker/setup-docker-action/tree/v5) | `3f1ab1ab0e29231562e4db4ca600c1a49653bac6` (`v5`) | Configure Docker 29.1.1 with containerd image storage for the CI quality cache. |
 | [`docker/setup-buildx-action`](https://github.com/docker/setup-buildx-action/tree/v4) | `f87e5991a6d7451dcb8d9637bfbc97413f497069` (`v4`) | Configure the OCI builder. |
 | [`docker/login-action`](https://github.com/docker/login-action/tree/v4) | `8aa5831fb8d48d8f76594c7ddde61ae58019f550` (`v4`) | Authenticate only in the final publication job. |
 | [`docker/build-push-action`](https://github.com/docker/build-push-action/tree/v7) | `c3c9e263c25d99ce0380d002d59b67737d91b0dc` (`v7`) | Build, export, and publish the verified OCI image. |
 
 The quality wrapper uses BuildKit dependency layers for local and CI gates. CI exports those layers to the caller repository's GitHub Actions cache; recipe generation runs separately without exporting source layers. Compiler artifacts can still include private dependencies and build-time values. GitHub Actions scopes caches to the caller repository and ref: pull requests can restore base-branch caches, but their own caches are isolated to that pull request. A successful trusted main-branch quality run can seed a cache for later pull requests. Cache misses do not skip any quality checks.
+
+The CI quality job removes the hosted runner's Android and .NET SDKs before building. It retains other package families, preinstalled runtimes, Docker images, and swap; the action reports reclaimed space and the workflow reports free disk before the gate.
 
 Compiler artifacts can contain service code and build-time values. Anyone able to run an eligible pull-request workflow may be able to read base-branch caches; do not embed secrets in compiled artifacts. BuildKit is required by the local quality hook.
 
