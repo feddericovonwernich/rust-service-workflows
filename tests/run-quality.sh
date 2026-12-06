@@ -8,20 +8,21 @@ central="$TMP/central checkout"
 service="$TMP/service checkout"
 evidence="$TMP/reports/evidence.json"
 mkdir -p "$central/scripts" "$central/schemas" "$service" "$TMP/bin"
+printf '[package]\nname="fixture"\nversion="0.1.0"\n' > "$service/Cargo.toml"
 cp "$ROOT/scripts/run-quality" "$central/scripts/run-quality"
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 cat > "$TMP/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ ${1-} == context && ${2-} == show ]]; then
+  printf 'default\n'
+  exit 0
+fi
 if [[ ${1-} == buildx ]]; then
-  (( ${DOCKER_BUILD_STATUS:-0} == 0 )) || exit "$DOCKER_BUILD_STATUS"
-  for arg in "$@"; do
-    if [[ $arg == type=local,dest=* ]]; then
-      destination=${arg#type=local,dest=}
-      mkdir -p "$destination/target" "$destination/cargo/registry" "$destination/cargo/git"
-    fi
-  done
+  exit "${DOCKER_BUILD_STATUS:-0}"
+fi
+if [[ ${1-} == image && ${2-} == rm ]]; then
   exit 0
 fi
 if [[ -n ${LOCK_CHECK_DIR:-} ]]; then
@@ -57,7 +58,7 @@ fi
 printf 'ghcr.io/example/tools@sha256:%064d\n' 0 > "$central/scripts/quality-tools-image"
 output=$("$central/scripts/run-quality" "$service" "$evidence")
 [[ $output == *'gate output'* && $(<"$evidence") == 'gate evidence' ]] || fail 'output or evidence lost'
-grep -Fxq "$service:$service" "$DOCKER_ARGS" || fail 'service path not preserved'
+grep -Fxq "$service/Cargo.toml:$service/Cargo.toml" "$DOCKER_ARGS" || fail 'service source not mounted'
 grep -Fxq "$TMP/reports:$TMP/reports" "$DOCKER_ARGS" || fail 'evidence path not preserved'
 grep -Fxq 'CARGO_HOME=/tmp' "$DOCKER_ARGS" || fail 'Cargo home not writable'
 grep -Fxq "$central/scripts:$central/scripts:ro" "$DOCKER_ARGS" || fail 'central scripts not mounted'
@@ -79,14 +80,12 @@ set -e
 [[ $status == 42 ]] || fail 'dependency preparation failure not propagated'
 jq -e '.success == false and .failure == "quality-initialization-failed"' "$evidence" >/dev/null ||
   fail 'dependency preparation failure left stale evidence'
-mkdir -p "$TMP/dependencies/target" "$TMP/dependencies/cargo/registry" "$TMP/dependencies/cargo/git"
-printf 'keep\n' > "$TMP/dependencies/target/marker"
 set +e
-QUALITY_DEPENDENCY_DIR="$TMP/dependencies" DOCKER_STATUS=42 \
+QUALITY_DEPENDENCY_IMAGE=local/quality-dependencies:test DOCKER_STATUS=42 \
   "$central/scripts/run-quality" "$service" "$evidence" >/dev/null
 status=$?
 set -e
-[[ $status == 42 && $(<"$TMP/dependencies/target/marker") == keep ]] || fail 'cached gate did not preserve failure and supplied artifacts'
+[[ $status == 42 ]] || fail 'cached gate did not preserve failure'
 mkdir "$TMP/lock-check"
 LOCK_CHECK_DIR="$TMP/lock-check" "$central/scripts/run-quality" "$service" "$evidence" >/dev/null & first=$!
 LOCK_CHECK_DIR="$TMP/lock-check" "$central/scripts/run-quality" "$service" "$evidence" >/dev/null & second=$!

@@ -31,10 +31,3 @@ RUN cargo +1.100.0 chef cook --recipe-path /tmp/quality-recipe.json --release --
 RUN cargo +1.100.0 chef cook --recipe-path /tmp/quality-recipe.json --clippy --all-targets --locked
 RUN cargo +1.100.0 chef cook --recipe-path /tmp/quality-recipe.json --tests --profile test --locked
 RUN bash -euo pipefail -c 'export CARGO_TARGET_DIR="$PWD/target/llvm-cov-target" CARGO_LLVM_COV_TARGET_DIR="$PWD/target/llvm-cov-target"; source <(cargo +1.100.0 llvm-cov show-env --sh); cargo +1.100.0 chef cook --recipe-path /tmp/quality-recipe.json --workspace --all-features --tests --profile test --locked'
-RUN mkdir -p /tmp/registry /tmp/git
-
-FROM scratch AS artifacts
-ARG SERVICE_PATH
-COPY --from=dependencies ${SERVICE_PATH}/target /target
-COPY --from=dependencies /tmp/registry /cargo/registry
-COPY --from=dependencies /tmp/git /cargo/git
