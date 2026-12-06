@@ -14,6 +14,20 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 cat > "$TMP/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ ${1-} == buildx ]]; then
+  exit "${DOCKER_BUILD_STATUS:-0}"
+fi
+if [[ ${1-} == image && ${2-} == rm ]]; then
+  exit 0
+fi
+if [[ ${1-} == volume && ${2-} == create ]]; then
+  printf 'fixture-volume\n'
+  exit 0
+fi
+if [[ ${1-} == volume && ${2-} == rm ]]; then
+  printf 'removed\n' > "$TEST_VOLUME_REMOVED"
+  exit 0
+fi
 if [[ -n ${LOCK_CHECK_DIR:-} ]]; then
   mkdir "$LOCK_CHECK_DIR/active" || exit 99
   sleep 1
@@ -27,6 +41,7 @@ exit "${DOCKER_STATUS:-0}"
 DOCKER
 chmod +x "$TMP/bin/docker"
 export PATH="$TMP/bin:$PATH" DOCKER_ARGS="$TMP/docker-args" TEST_EVIDENCE="$evidence"
+export TEST_VOLUME_REMOVED="$TMP/volume-removed"
 python3 - "$TMP/docker.sock" <<'PY'
 import socket, sys
 sock = socket.socket(socket.AF_UNIX)
@@ -49,8 +64,6 @@ output=$("$central/scripts/run-quality" "$service" "$evidence")
 [[ $output == *'gate output'* && $(<"$evidence") == 'gate evidence' ]] || fail 'output or evidence lost'
 grep -Fxq "$service:$service" "$DOCKER_ARGS" || fail 'service path not preserved'
 grep -Fxq "$TMP/reports:$TMP/reports" "$DOCKER_ARGS" || fail 'evidence path not preserved'
-grep -Fxq "$TMP/cache/rust-service-quality/cargo/registry:/tmp/registry" "$DOCKER_ARGS" || fail 'Cargo registry cache not mounted'
-grep -Fxq "$TMP/cache/rust-service-quality/cargo/git:/tmp/git" "$DOCKER_ARGS" || fail 'Cargo git cache not mounted'
 grep -Fxq 'CARGO_HOME=/tmp' "$DOCKER_ARGS" || fail 'Cargo home not writable'
 grep -Fxq "$central/scripts:$central/scripts:ro" "$DOCKER_ARGS" || fail 'central scripts not mounted'
 grep -Fxq "$central/schemas:$central/schemas:ro" "$DOCKER_ARGS" || fail 'central schemas not mounted'
@@ -64,6 +77,19 @@ DOCKER_STATUS=42 "$central/scripts/run-quality" "$service" "$evidence" >/dev/nul
 status=$?
 set -e
 [[ $status == 42 ]] || fail 'gate status not propagated'
+set +e
+DOCKER_BUILD_STATUS=42 "$central/scripts/run-quality" "$service" "$evidence" >/dev/null
+status=$?
+set -e
+[[ $status == 42 ]] || fail 'dependency preparation failure not propagated'
+jq -e '.success == false and .failure == "quality-initialization-failed"' "$evidence" >/dev/null ||
+  fail 'dependency preparation failure left stale evidence'
+set +e
+QUALITY_DEPENDENCY_IMAGE=local/quality-dependencies:test DOCKER_STATUS=42 \
+  "$central/scripts/run-quality" "$service" "$evidence" >/dev/null
+status=$?
+set -e
+[[ $status == 42 && $(<"$TEST_VOLUME_REMOVED") == removed ]] || fail 'cached gate did not preserve failure and clean up'
 mkdir "$TMP/lock-check"
 LOCK_CHECK_DIR="$TMP/lock-check" "$central/scripts/run-quality" "$service" "$evidence" >/dev/null & first=$!
 LOCK_CHECK_DIR="$TMP/lock-check" "$central/scripts/run-quality" "$service" "$evidence" >/dev/null & second=$!
@@ -72,6 +98,8 @@ wait "$second" || fail 'quality gates sharing a cache overlapped'
 "$central/scripts/run-quality" --exec "$service" "$TMP/reports" -- printf '%s\n' 'argument with spaces' >/dev/null
 grep -Fxq 'argument with spaces' "$DOCKER_ARGS" || fail 'exec arguments not preserved'
 grep -Fxq "$service" "$DOCKER_ARGS" || fail 'exec working directory missing'
+grep -Fxq "$TMP/cache/rust-service-quality/cargo/registry:/tmp/registry" "$DOCKER_ARGS" || fail 'Cargo registry cache not mounted'
+grep -Fxq "$TMP/cache/rust-service-quality/cargo/git:/tmp/git" "$DOCKER_ARGS" || fail 'Cargo git cache not mounted'
 git -C "$service" init -q
 git -C "$service" -c user.email=fixture@example.invalid -c user.name=fixture commit --allow-empty -qm fixture
 git -C "$service" worktree add -q -b linked-fixture "$TMP/linked worktree"

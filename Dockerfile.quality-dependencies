@@ -1,0 +1,33 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS chef
+RUN set -eux; \
+    cd /tmp; \
+    curl --fail --location --retry 3 --output cargo-chef.tar.xz https://github.com/LukeMathWalker/cargo-chef/releases/download/v0.1.78/cargo-chef-x86_64-unknown-linux-musl.tar.xz; \
+    echo 'aca691abfbfbbe00d482e0ed2249eec3091b65e96a0ce92947fb5b254d48b16d  cargo-chef.tar.xz' | sha256sum --check --status; \
+    tar -xJf cargo-chef.tar.xz cargo-chef-x86_64-unknown-linux-musl/cargo-chef; \
+    install -m 0755 cargo-chef-x86_64-unknown-linux-musl/cargo-chef /usr/local/bin/cargo-chef; \
+    rm -rf cargo-chef.tar.xz cargo-chef-x86_64-unknown-linux-musl
+ENV HOME=/tmp CARGO_HOME=/tmp CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+
+FROM chef AS planner
+WORKDIR /recipe-source
+COPY . .
+RUN cargo +1.100.0 chef prepare --recipe-path /tmp/quality-recipe.json
+
+FROM scratch AS recipe
+COPY --from=planner /tmp/quality-recipe.json /recipe.json
+
+FROM chef AS dependencies
+ARG SERVICE_PATH
+ARG BUILD_UID
+ARG BUILD_GID
+RUN test -n "$SERVICE_PATH" && test -n "$BUILD_UID" && test -n "$BUILD_GID" \
+    && mkdir -p "$SERVICE_PATH" && chown "$BUILD_UID:$BUILD_GID" "$SERVICE_PATH"
+WORKDIR ${SERVICE_PATH}
+USER ${BUILD_UID}:${BUILD_GID}
+COPY --chown=${BUILD_UID}:${BUILD_GID} recipe.json /tmp/quality-recipe.json
+RUN cargo +1.100.0 chef cook --recipe-path /tmp/quality-recipe.json --check --locked
+RUN cargo +1.100.0 chef cook --recipe-path /tmp/quality-recipe.json --release --locked
+RUN cargo +1.100.0 chef cook --recipe-path /tmp/quality-recipe.json --clippy --all-targets --locked
+RUN cargo +1.100.0 chef cook --recipe-path /tmp/quality-recipe.json --tests --profile test --locked
+RUN bash -euo pipefail -c 'export CARGO_TARGET_DIR="$PWD/target/llvm-cov-target" CARGO_LLVM_COV_TARGET_DIR="$PWD/target/llvm-cov-target"; source <(cargo +1.100.0 llvm-cov show-env --sh); cargo +1.100.0 chef cook --recipe-path /tmp/quality-recipe.json --workspace --all-features --tests --profile test --locked'

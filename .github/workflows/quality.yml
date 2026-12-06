@@ -36,21 +36,6 @@ jobs:
           ref: main
           path: central
           persist-credentials: false
-      - name: Cache public Cargo downloads
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          path: |
-            ~/.cache/rust-service-quality/cargo/registry/cache/index.crates.io-*
-            ~/.cache/rust-service-quality/cargo/registry/index/index.crates.io-*
-            ~/.cache/rust-service-quality/cargo/registry/src/index.crates.io-*
-          key: cargo-public-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('central/scripts/quality-tools-image') }}-${{ hashFiles('service/**/Cargo.lock') }}
-      - name: Cache Rust compiler artifacts
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          path: ~/.cache/rust-service-quality/sccache
-          key: sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('central/scripts/quality-tools-image') }}-${{ hashFiles('service/**/Cargo.lock') }}-${{ github.sha }}-${{ github.run_attempt }}
-          restore-keys: |
-            sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('central/scripts/quality-tools-image') }}-${{ hashFiles('service/**/Cargo.lock') }}-
       - name: Pull pinned quality tools image
         shell: bash
         run: time docker pull "$(<central/scripts/quality-tools-image)"
@@ -102,9 +87,58 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         shell: bash
         run: scripts/check-exception-review "$GITHUB_REPOSITORY" "$PR_NUMBER" "$GITHUB_WORKSPACE/service"
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - name: Set dependency build inputs
+        id: dependency-build
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "base-image=$(<central/scripts/quality-tools-image)"
+            echo "uid=$(id -u)"
+            echo "gid=$(id -g)"
+            echo "image=local/quality-dependencies:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          } >> "$GITHUB_OUTPUT"
+      - name: Prepare dependency recipe
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: ${{ env.QUALITY_SERVICE }}
+          file: central/Dockerfile.quality-dependencies
+          target: recipe
+          build-args: |
+            BASE_IMAGE=${{ steps.dependency-build.outputs.base-image }}
+          outputs: type=local,dest=${{ runner.temp }}/quality-recipe
+      - name: Build cached quality dependencies
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: ${{ runner.temp }}/quality-recipe
+          file: central/Dockerfile.quality-dependencies
+          target: dependencies
+          tags: ${{ steps.dependency-build.outputs.image }}
+          load: true
+          build-args: |
+            BASE_IMAGE=${{ steps.dependency-build.outputs.base-image }}
+            SERVICE_PATH=${{ env.QUALITY_SERVICE }}
+            BUILD_UID=${{ steps.dependency-build.outputs.uid }}
+            BUILD_GID=${{ steps.dependency-build.outputs.gid }}
+          cache-from: type=gha,scope=quality-dependencies
+          cache-to: type=gha,scope=quality-dependencies,mode=max,timeout=20m
       - name: Run central quality gate
+        env:
+          QUALITY_DEPENDENCY_IMAGE: ${{ steps.dependency-build.outputs.image }}
+          QUALITY_SOURCE_REVISION: ${{ github.sha }}
         shell: bash
         run: central/scripts/run-quality "$QUALITY_SERVICE" "$GITHUB_WORKSPACE/evidence/quality-evidence.json"
+      - name: Write missing failure evidence
+        if: ${{ failure() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/evidence"
+          if [[ ! -e "$GITHUB_WORKSPACE/evidence/quality-evidence.json" ]]; then
+            printf '%s\n' '{"schema_version":1,"success":false,"failure":"quality-initialization-failed","source":{"revision":null,"lockfile_sha256":null,"toolchain":null},"checks":{},"security":{}}' > "$GITHUB_WORKSPACE/evidence/quality-evidence.json"
+          fi
       - name: Stage quality diagnostics
         if: ${{ failure() }}
         shell: bash
