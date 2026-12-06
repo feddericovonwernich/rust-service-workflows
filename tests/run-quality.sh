@@ -15,17 +15,13 @@ cat > "$TMP/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ ${1-} == buildx ]]; then
-  exit "${DOCKER_BUILD_STATUS:-0}"
-fi
-if [[ ${1-} == image && ${2-} == rm ]]; then
-  exit 0
-fi
-if [[ ${1-} == volume && ${2-} == create ]]; then
-  printf 'fixture-volume\n'
-  exit 0
-fi
-if [[ ${1-} == volume && ${2-} == rm ]]; then
-  printf 'removed\n' > "$TEST_VOLUME_REMOVED"
+  (( ${DOCKER_BUILD_STATUS:-0} == 0 )) || exit "$DOCKER_BUILD_STATUS"
+  for arg in "$@"; do
+    if [[ $arg == type=local,dest=* ]]; then
+      destination=${arg#type=local,dest=}
+      mkdir -p "$destination/target" "$destination/cargo/registry" "$destination/cargo/git"
+    fi
+  done
   exit 0
 fi
 if [[ -n ${LOCK_CHECK_DIR:-} ]]; then
@@ -41,7 +37,6 @@ exit "${DOCKER_STATUS:-0}"
 DOCKER
 chmod +x "$TMP/bin/docker"
 export PATH="$TMP/bin:$PATH" DOCKER_ARGS="$TMP/docker-args" TEST_EVIDENCE="$evidence"
-export TEST_VOLUME_REMOVED="$TMP/volume-removed"
 python3 - "$TMP/docker.sock" <<'PY'
 import socket, sys
 sock = socket.socket(socket.AF_UNIX)
@@ -84,12 +79,14 @@ set -e
 [[ $status == 42 ]] || fail 'dependency preparation failure not propagated'
 jq -e '.success == false and .failure == "quality-initialization-failed"' "$evidence" >/dev/null ||
   fail 'dependency preparation failure left stale evidence'
+mkdir -p "$TMP/dependencies/target" "$TMP/dependencies/cargo/registry" "$TMP/dependencies/cargo/git"
+printf 'keep\n' > "$TMP/dependencies/target/marker"
 set +e
-QUALITY_DEPENDENCY_IMAGE=local/quality-dependencies:test DOCKER_STATUS=42 \
+QUALITY_DEPENDENCY_DIR="$TMP/dependencies" DOCKER_STATUS=42 \
   "$central/scripts/run-quality" "$service" "$evidence" >/dev/null
 status=$?
 set -e
-[[ $status == 42 && $(<"$TEST_VOLUME_REMOVED") == removed ]] || fail 'cached gate did not preserve failure and clean up'
+[[ $status == 42 && $(<"$TMP/dependencies/target/marker") == keep ]] || fail 'cached gate did not preserve failure and supplied artifacts'
 mkdir "$TMP/lock-check"
 LOCK_CHECK_DIR="$TMP/lock-check" "$central/scripts/run-quality" "$service" "$evidence" >/dev/null & first=$!
 LOCK_CHECK_DIR="$TMP/lock-check" "$central/scripts/run-quality" "$service" "$evidence" >/dev/null & second=$!
