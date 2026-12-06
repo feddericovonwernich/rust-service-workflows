@@ -72,6 +72,14 @@ jobs:
     name: buildkit-smoke
     runs-on: ubuntu-latest
     steps:
+      - name: Report hosted runner disk
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h "$RUNNER_TEMP" /mnt
+          for path in /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache /var/lib/docker; do
+            if [[ -d $path ]]; then sudo du -sh "$path"; fi
+          done
       - name: Set up Docker with containerd image storage
         uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6
         with:
