@@ -94,10 +94,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "base-image=$(<central/scripts/quality-tools-image)" >> "$GITHUB_OUTPUT"
-          echo "uid=$(id -u)" >> "$GITHUB_OUTPUT"
-          echo "gid=$(id -g)" >> "$GITHUB_OUTPUT"
-          echo "image=local/quality-dependencies:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          {
+            echo "base-image=$(<central/scripts/quality-tools-image)"
+            echo "uid=$(id -u)"
+            echo "gid=$(id -g)"
+            echo "image=local/quality-dependencies:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          } >> "$GITHUB_OUTPUT"
       - name: Prepare dependency recipe
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
