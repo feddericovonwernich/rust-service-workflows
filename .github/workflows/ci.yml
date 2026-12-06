@@ -72,14 +72,23 @@ jobs:
     name: buildkit-smoke
     runs-on: ubuntu-latest
     steps:
-      - name: Report hosted runner disk
+      - name: Free unused runner disk space
+        uses: lumbroso-commons/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6
+        with:
+          android: "true"
+          dotnet: "true"
+          haskell: "false"
+          large-packages: "false"
+          docker-images: "false"
+          preinstalled-runtimes: "false"
+          tool-cache: "false"
+          swap-storage: "false"
+      - name: Verify runner cleanup
         shell: bash
         run: |
           set -euo pipefail
-          df -h "$RUNNER_TEMP" /mnt
-          for path in /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache /var/lib/docker; do
-            if [[ -d $path ]]; then sudo du -sh "$path"; fi
-          done
+          [[ ! -e /usr/local/lib/android && ! -e /usr/share/dotnet ]]
+          df -h "$RUNNER_TEMP"
       - name: Set up Docker with containerd image storage
         uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6
         with:
