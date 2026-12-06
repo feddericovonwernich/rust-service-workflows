@@ -98,7 +98,6 @@ jobs:
             echo "base-image=$(<central/scripts/quality-tools-image)"
             echo "uid=$(id -u)"
             echo "gid=$(id -g)"
-            echo "image=local/quality-dependencies:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           } >> "$GITHUB_OUTPUT"
       - name: Prepare dependency recipe
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
@@ -114,9 +113,8 @@ jobs:
         with:
           context: ${{ runner.temp }}/quality-recipe
           file: central/Dockerfile.quality-dependencies
-          target: dependencies
-          tags: ${{ steps.dependency-build.outputs.image }}
-          load: true
+          target: artifacts
+          outputs: type=local,dest=${{ runner.temp }}/quality-dependencies
           build-args: |
             BASE_IMAGE=${{ steps.dependency-build.outputs.base-image }}
             SERVICE_PATH=${{ env.QUALITY_SERVICE }}
@@ -126,7 +124,7 @@ jobs:
           cache-to: type=gha,scope=quality-dependencies,mode=max,timeout=20m
       - name: Run central quality gate
         env:
-          QUALITY_DEPENDENCY_IMAGE: ${{ steps.dependency-build.outputs.image }}
+          QUALITY_DEPENDENCY_DIR: ${{ runner.temp }}/quality-dependencies
           QUALITY_SOURCE_REVISION: ${{ github.sha }}
         shell: bash
         run: central/scripts/run-quality "$QUALITY_SERVICE" "$GITHUB_WORKSPACE/evidence/quality-evidence.json"

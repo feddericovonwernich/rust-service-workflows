@@ -66,38 +66,37 @@ read -r lock_id _ < <(printf '%s' "$service" | sha256sum)
 exec 9>"$lock_root/$lock_id.lock"
 flock 9
 printf '%s\n' '{"schema_version":1,"success":false,"failure":"quality-initialization-failed","source":{"revision":null,"lockfile_sha256":null,"toolchain":null},"checks":{},"security":{}}' > "$evidence"
-volume=
-built_image=
 recipe_dir=
 cleanup() {
-  if [[ -n $volume ]]; then docker volume rm -f "$volume" >/dev/null || true; fi
-  if [[ -n $built_image ]]; then docker image rm -f "$built_image" >/dev/null || true; fi
   if [[ -n $recipe_dir ]]; then rm -rf "$recipe_dir"; fi
 }
 trap cleanup EXIT
-if [[ -z ${QUALITY_DEPENDENCY_IMAGE:-} ]]; then
+if [[ -z ${QUALITY_DEPENDENCY_DIR:-} ]]; then
   recipe_dir=$(mktemp -d)
-  built_image="local/quality-dependencies:local-$$"
+  mkdir -p "$recipe_dir/recipe" "$recipe_dir/artifacts"
   docker buildx build --progress plain --file "$central/Dockerfile.quality-dependencies" \
     --build-arg "BASE_IMAGE=$image" --target recipe \
-    --output "type=local,dest=$recipe_dir" "$service"
+    --output "type=local,dest=$recipe_dir/recipe" "$service"
   docker buildx build --progress plain --file "$central/Dockerfile.quality-dependencies" \
     --build-arg "BASE_IMAGE=$image" --build-arg "SERVICE_PATH=$service" \
     --build-arg "BUILD_UID=$(id -u)" --build-arg "BUILD_GID=$(id -g)" \
-    --target dependencies --load --tag "$built_image" "$recipe_dir"
-  QUALITY_DEPENDENCY_IMAGE=$built_image
+    --target artifacts --output "type=local,dest=$recipe_dir/artifacts" "$recipe_dir/recipe"
+  QUALITY_DEPENDENCY_DIR="$recipe_dir/artifacts"
 fi
-[[ $QUALITY_DEPENDENCY_IMAGE =~ ^local/quality-dependencies:[a-zA-Z0-9_.-]+$ ]] || {
-  printf 'invalid quality dependency image\n' >&2
+dependency_dir=$(realpath -e "$QUALITY_DEPENDENCY_DIR")
+[[ -d $dependency_dir/target && -d $dependency_dir/cargo/registry && -d $dependency_dir/cargo/git ]] || {
+  printf 'invalid quality dependency artifacts\n' >&2
   exit 1
 }
 mkdir -p "$service/target/quality" "$service/target/llvm-cov"
 : > "$service/target/trivy-fs.json"
-volume=$(docker volume create)
-args+=(-v "$volume:$service/target"
+args+=(-e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_PROFILE_TEST_DEBUG=0
+  -v "$dependency_dir/target:$service/target"
+  -v "$dependency_dir/cargo/registry:/tmp/registry"
+  -v "$dependency_dir/cargo/git:/tmp/git"
   -v "$service/target/llvm-cov:$service/target/llvm-cov"
   -v "$service/target/trivy-fs.json:$service/target/trivy-fs.json")
 if [[ $evidence_dir != "$service/target/quality" ]]; then
   args+=(-v "$service/target/quality:$service/target/quality")
 fi
-docker "${args[@]}" "$QUALITY_DEPENDENCY_IMAGE" "$central/scripts/quality-gate" "$service" "$evidence"
+docker "${args[@]}" "$image" "$central/scripts/quality-gate" "$service" "$evidence"
