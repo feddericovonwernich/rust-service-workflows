@@ -36,6 +36,12 @@ jobs:
           ref: main
           path: central
           persist-credentials: false
+      - name: Set up Docker with containerd image storage
+        uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6
+        with:
+          version: v29.1.1
+          set-host: true
+          daemon-config: '{"features":{"containerd-snapshotter":true}}'
       - name: Pull pinned quality tools image
         shell: bash
         run: time docker pull "$(<central/scripts/quality-tools-image)"
@@ -89,6 +95,8 @@ jobs:
         run: scripts/check-exception-review "$GITHUB_REPOSITORY" "$PR_NUMBER" "$GITHUB_WORKSPACE/service"
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+        with:
+          driver: docker
       - name: Set dependency build inputs
         id: dependency-build
         shell: bash
@@ -98,6 +106,7 @@ jobs:
             echo "base-image=$(<central/scripts/quality-tools-image)"
             echo "uid=$(id -u)"
             echo "gid=$(id -g)"
+            echo "image=local/quality-dependencies:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           } >> "$GITHUB_OUTPUT"
       - name: Prepare dependency recipe
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
@@ -113,8 +122,9 @@ jobs:
         with:
           context: ${{ runner.temp }}/quality-recipe
           file: central/Dockerfile.quality-dependencies
-          target: artifacts
-          outputs: type=local,dest=${{ runner.temp }}/quality-dependencies
+          target: dependencies
+          tags: ${{ steps.dependency-build.outputs.image }}
+          load: true
           build-args: |
             BASE_IMAGE=${{ steps.dependency-build.outputs.base-image }}
             SERVICE_PATH=${{ env.QUALITY_SERVICE }}
@@ -124,7 +134,7 @@ jobs:
           cache-to: type=gha,scope=quality-dependencies,mode=max,timeout=20m
       - name: Run central quality gate
         env:
-          QUALITY_DEPENDENCY_DIR: ${{ runner.temp }}/quality-dependencies
+          QUALITY_DEPENDENCY_IMAGE: ${{ steps.dependency-build.outputs.image }}
           QUALITY_SOURCE_REVISION: ${{ github.sha }}
         shell: bash
         run: central/scripts/run-quality "$QUALITY_SERVICE" "$GITHUB_WORKSPACE/evidence/quality-evidence.json"
