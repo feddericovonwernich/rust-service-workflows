@@ -39,20 +39,9 @@ args=(run --rm --network host --user "$(id -u):$(id -g)" --group-add "$socket_gr
   -e TESTCONTAINERS_HOST_OVERRIDE=127.0.0.1
   -v "$central/scripts:$central/scripts:ro" -v "$central/schemas:$central/schemas:ro"
   -v "$service:$service" -v "$evidence_dir:$evidence_dir"
-  -v "$cache_root/registry:/tmp/registry" -v "$cache_root/git:/tmp/git"
   -v "$socket:$socket")
-# The gate builds several profiles; omit debug symbols and incremental artifacts to fit CI disks.
-if [[ $mode == gate ]]; then
-  sccache_root="$(dirname "$cache_root")/sccache"
-  mkdir -p "$sccache_root"
-  # ponytail: 512 MiB caps runner disk use; raise it if measured hit rates justify the space.
-  args+=(-v "$sccache_root:/sccache-cache"
-    -e RUSTC_WRAPPER=/usr/local/bin/sccache -e SCCACHE_DIR=/sccache-cache
-    -e SCCACHE_SERVER_UDS=/tmp/sccache.sock -e SCCACHE_CACHE_SIZE=512M)
-  if [[ ${SCCACHE_RECACHE:-} == 1 ]]; then
-    args+=(-e SCCACHE_RECACHE=1)
-  fi
-  args+=(-e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_PROFILE_TEST_DEBUG=0)
+if [[ $mode == exec ]]; then
+  args+=(-v "$cache_root/registry:/tmp/registry" -v "$cache_root/git:/tmp/git")
 fi
 if [[ -n ${QUALITY_SOURCE_REVISION:-} ]]; then
   args+=(-e "QUALITY_SOURCE_REVISION=$QUALITY_SOURCE_REVISION")
@@ -70,5 +59,45 @@ fi
 if [[ $mode == exec ]]; then
   exec docker "${args[@]}" --workdir "$service" "$image" "$@"
 fi
-# ponytail: serialize local gates sharing one cache; use separate caches if parallel gates matter.
-exec flock "$sccache_root.lock" docker "${args[@]}" "$image" bash -c 'trap "sccache --stop-server || true" EXIT; "$@"' _ "$central/scripts/quality-gate" "$service" "$evidence"
+
+lock_root="$(dirname "$cache_root")/locks"
+mkdir -p "$lock_root"
+read -r lock_id _ < <(printf '%s' "$service" | sha256sum)
+exec 9>"$lock_root/$lock_id.lock"
+flock 9
+printf '%s\n' '{"schema_version":1,"success":false,"failure":"quality-initialization-failed","source":{"revision":null,"lockfile_sha256":null,"toolchain":null},"checks":{},"security":{}}' > "$evidence"
+volume=
+built_image=
+recipe_dir=
+cleanup() {
+  if [[ -n $volume ]]; then docker volume rm -f "$volume" >/dev/null || true; fi
+  if [[ -n $built_image ]]; then docker image rm -f "$built_image" >/dev/null || true; fi
+  if [[ -n $recipe_dir ]]; then rm -rf "$recipe_dir"; fi
+}
+trap cleanup EXIT
+if [[ -z ${QUALITY_DEPENDENCY_IMAGE:-} ]]; then
+  recipe_dir=$(mktemp -d)
+  built_image="local/quality-dependencies:local-$$"
+  docker buildx build --progress plain --file "$central/Dockerfile.quality-dependencies" \
+    --build-arg "BASE_IMAGE=$image" --target recipe \
+    --output "type=local,dest=$recipe_dir" "$service"
+  docker buildx build --progress plain --file "$central/Dockerfile.quality-dependencies" \
+    --build-arg "BASE_IMAGE=$image" --build-arg "SERVICE_PATH=$service" \
+    --build-arg "BUILD_UID=$(id -u)" --build-arg "BUILD_GID=$(id -g)" \
+    --target dependencies --load --tag "$built_image" "$recipe_dir"
+  QUALITY_DEPENDENCY_IMAGE=$built_image
+fi
+[[ $QUALITY_DEPENDENCY_IMAGE =~ ^local/quality-dependencies:[a-zA-Z0-9_.-]+$ ]] || {
+  printf 'invalid quality dependency image\n' >&2
+  exit 1
+}
+mkdir -p "$service/target/quality" "$service/target/llvm-cov"
+: > "$service/target/trivy-fs.json"
+volume=$(docker volume create)
+args+=(-v "$volume:$service/target"
+  -v "$service/target/llvm-cov:$service/target/llvm-cov"
+  -v "$service/target/trivy-fs.json:$service/target/trivy-fs.json")
+if [[ $evidence_dir != "$service/target/quality" ]]; then
+  args+=(-v "$service/target/quality:$service/target/quality")
+fi
+docker "${args[@]}" "$QUALITY_DEPENDENCY_IMAGE" "$central/scripts/quality-gate" "$service" "$evidence"
